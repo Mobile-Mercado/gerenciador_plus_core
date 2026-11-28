@@ -418,6 +418,9 @@ export function createAdminRoutes({
       sai: resultado.sai,
       fotosComFalha: resultado.fotosComFalha,
       contas: resultado.contas,
+      // Cola B57-25, item 3e: o que liga a loja e nao sai (AgenteVendas, PurchaseReviews, Coupons e
+      // usersEstabelecimento), so contado.
+      naoSaem: resultado.naoSaem,
     };
     response.locals.lojasExcluidas = [resultado.lojaId];
     response.json({ data: resultado });

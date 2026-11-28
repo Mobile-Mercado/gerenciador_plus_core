@@ -59,6 +59,8 @@ test('B57-20 2e: a exclusao fica no registro do Admin com quem fez, quando e o q
       { colecao: 'Fotos no Storage', documentos: 0 },
     ]);
     assert.equal(registro.documento.name, 'Mercearia do Lucas');
+    // Cola B57-25, item 3e: o que liga a loja e nao sai, so contado.
+    assert.deepEqual(registro.naoSaem, { AgenteVendas: 0, PurchaseReviews: 0, Coupons: 0, usersEstabelecimento: 0 });
     // A copia guarda quem excluiu.
     assert.deepEqual(banco.dados(`lojasExcluidas/${data.copiaId}`).excluidaPor, { uid: 'admin-1', email: 'admin@plataforma.test' });
     // Nada recriado debaixo da loja que saiu (o AdminAuditLogs da loja).
