@@ -5,6 +5,9 @@ import {
   formatarCnpj, somenteDigitos, validarCnpj, validarNomeNoApp,
 } from '../../domain/cadastro/validacoes.js';
 import { quandoIso } from './PedidosDeLoja.js';
+import {
+  casoDaExclusao, clienteDoPedido, pagamentoAprovadoPeloSafrapay, pedidoDeTeste,
+} from '../../domain/loja/exclusaoDaLoja.js';
 
 // Estabelecimentos > abrir uma loja (Admin, rodada de 13/10/2026): contas da loja e se cada
 // uma entra no Gerenciador Plus, "Corrigir acesso", edicao com previa, ligar no app Mobile
@@ -18,6 +21,8 @@ export const OFFER_COLOR_PADRAO = '#F5F5F7';
 export const DISCOUNT_BADGE_COLOR_PADRAO = '#1F9D4E';
 const CAMPOS_EDITAVEIS = ['name', 'address', 'phone', 'cnpj'];
 const CAMPOS_ENDERECO = ['street', 'number', 'complement', 'neighborhood', 'city', 'uf', 'zipCode'];
+// Texto aprovado do bloco "Excluir loja" com algum pedido real (cola do Thay B57-20, item 1d).
+export const TEXTO_LOJA_COM_PEDIDOS = 'Esta loja tem pedidos: não se exclui. Dá para desligar no app.';
 
 function naoEncontrada() {
   return new AppError('Loja não encontrada.', { statusCode: 404, code: 'loja_nao_encontrada' });
@@ -378,7 +383,42 @@ export class LojaNoAdmin {
     return { lojaId: loja.id, ativa: ativa === true, antes: loja.data()?.isActive !== false };
   }
 
-  // ===== Excluir: so loja sem pedidos e sem produtos =====
+  // ===== Excluir (cola do Thay B57-20): loja sem pedidos, ou so com pedidos de teste sem pagamento
+  // aprovado pelo SafraPay, sai de vez com os produtos. Com algum pedido real, so desligar no app. =====
+
+  // Pedidos da loja (companyReference), todos: cancelados e de teste contam. Le de 300 em 300 e, com
+  // pararNoReal, para no primeiro pedido real ou com pagamento aprovado, que ja decide o caso.
+  async pedidosDaLoja(loja, { pararNoReal = true } = {}) {
+    const consulta = this.firestore.collection('PurchaseRequests').where('companyReference', '==', loja.ref).orderBy('__name__');
+    const contasDeTeste = new Map();
+    const contaDeTeste = async (clienteId) => {
+      if (!clienteId) return false;
+      if (!contasDeTeste.has(clienteId)) {
+        const cliente = await this.firestore.collection('Users').doc(clienteId).get();
+        contasDeTeste.set(clienteId, cliente.exists && cliente.data()?.isTestAccount === true);
+      }
+      return contasDeTeste.get(clienteId);
+    };
+    const resultado = { deTeste: [], reais: 0, aprovados: 0, parouNoReal: false };
+    let ultimo = null;
+    for (;;) {
+      const pagina = await (ultimo ? consulta.startAfter(ultimo) : consulta).limit(300).get();
+      for (const documento of pagina.docs) {
+        const dados = documento.data() || {};
+        const teste = pedidoDeTeste(dados) || await contaDeTeste(clienteDoPedido(dados));
+        const aprovado = pagamentoAprovadoPeloSafrapay(dados);
+        if (aprovado) resultado.aprovados += 1;
+        if (teste) resultado.deTeste.push(documento.ref);
+        else resultado.reais += 1;
+        if (pararNoReal && (aprovado || !teste)) {
+          resultado.parouNoReal = true;
+          return resultado;
+        }
+      }
+      if (pagina.docs.length < 300) return resultado;
+      ultimo = pagina.docs.at(-1);
+    }
+  }
 
   async previaDaExclusao(lojaId) {
     const loja = await this.loja(lojaId);
@@ -392,21 +432,31 @@ export class LojaNoAdmin {
       documentos: Number((await colecao.count().get()).data()?.count) || 0,
     })));
     const totalProdutos = Number(produtos.data()?.count) || 0;
-    const totalPedidos = Number(pedidos.data()?.count) || 0;
+    const contados = Number(pedidos.data()?.count) || 0;
+    const lidos = contados > 0 ? await this.pedidosDaLoja(loja) : null;
+    // Contagem e leitura sao duas consultas: vale a que achou mais pedidos.
+    const totalPedidos = lidos && !lidos.parouNoReal ? Math.max(contados, lidos.deTeste.length + lidos.reais) : contados;
+    const caso = lidos?.parouNoReal ? 'com_pedidos' : casoDaExclusao({
+      pedidos: totalPedidos, deTeste: lidos ? lidos.deTeste.length : 0, aprovados: lidos ? lidos.aprovados : 0,
+    });
+    const sai = [{ colecao: '(documento da loja)', documentos: 1 }, ...contagens];
+    if (caso === 'so_teste') sai.push({ colecao: 'PurchaseRequests (pedidos de teste)', documentos: lidos.deTeste.length });
     return {
       lojaId: loja.id,
       nome: loja.data()?.name || loja.data()?.nomeEstabelecimento || loja.id,
       produtos: totalProdutos,
       pedidos: totalPedidos,
-      podeExcluir: totalProdutos === 0 && totalPedidos === 0,
-      sai: [{ colecao: '(documento da loja)', documentos: 1 }, ...contagens],
+      pedidosDeTeste: lidos?.parouNoReal ? null : (lidos?.deTeste.length || 0),
+      caso,
+      podeExcluir: caso !== 'com_pedidos',
+      sai,
     };
   }
 
   async excluir(lojaId, confirmacaoNome) {
     const previa = await this.previaDaExclusao(lojaId);
     if (!previa.podeExcluir) {
-      throw new AppError('Loja com pedidos ou produtos não se exclui: desative.', { statusCode: 409, code: 'loja_com_pedidos_ou_produtos' });
+      throw new AppError(TEXTO_LOJA_COM_PEDIDOS, { statusCode: 409, code: 'loja_com_pedidos' });
     }
     if (String(confirmacaoNome || '').trim() !== String(previa.nome).trim()) {
       throw new AppError('Digite o nome da loja exatamente como aparece para confirmar.', { statusCode: 400, code: 'loja_confirmacao_nome' });
