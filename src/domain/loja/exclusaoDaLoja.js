@@ -132,3 +132,49 @@ export function produtoParaOBanco(produto = {}) {
 // Pasta do Storage das fotos guardadas, fora das pastas da loja (pastasDaLojaNoStorage): a exclusao
 // nao apaga.
 export const PASTA_DOS_PRODUTOS_FORA_DO_BANCO = 'produtosForaDoBanco';
+
+// ===== Formato antigo da loja (cola do Thay B57-25, item 3) =====
+// Colecoes de topo do formato antigo que saem com a loja, com o campo que liga cada uma a ela (o
+// levantamento de 13/10, Documentos/lojas-para-excluir-2026-10-13.md, e o codigo do sistema antigo):
+//   - estabelecimentoId (texto): produtos, produtosInconsistentes, categoriasProdutosEstabelecimentos,
+//     destaques e chat (mobile_old_web_platform: categorias-detail-dialog, on-mensagens-write);
+//   - companyReference (referencia ao documento da loja ou o caminho em texto): CompanyProducts;
+//   - o id da loja como id do documento (cobranca-estabelecimentos le taxaEstabelecimentos.doc(id)) e,
+//     se houver, o campo estabelecimentoId: taxaEstabelecimentos, subtituloEstabelecimento e
+//     estabelecimentosAcessos.
+export const COLECOES_DO_FORMATO_ANTIGO = Object.freeze([
+  { colecao: 'produtos', campo: 'estabelecimentoId' },
+  { colecao: 'produtosInconsistentes', campo: 'estabelecimentoId' },
+  { colecao: 'categoriasProdutosEstabelecimentos', campo: 'estabelecimentoId' },
+  { colecao: 'destaques', campo: 'estabelecimentoId' },
+  { colecao: 'chat', campo: 'estabelecimentoId' },
+  { colecao: 'CompanyProducts', campo: 'companyReference', referencia: true },
+  { colecao: 'taxaEstabelecimentos', campo: 'estabelecimentoId', peloId: true },
+  { colecao: 'subtituloEstabelecimento', campo: 'estabelecimentoId', peloId: true },
+  { colecao: 'estabelecimentosAcessos', campo: 'estabelecimentoId', peloId: true },
+]);
+
+// Colecoes de produtos do formato antigo (entram na contagem de produtos e na guarda fora do banco).
+export const PRODUTOS_DO_FORMATO_ANTIGO = Object.freeze(['produtos', 'produtosInconsistentes']);
+
+// Produto do formato antigo para o banco, pelos campos que o sistema antigo le (dataToProduct e
+// atualiza-produtos-mobile, mobile_old_web_platform/functions): nome = nomeLongo, senao nomeCurto;
+// codigo = codbar; foto = produtos/{imgNames[0]}, senao produtos/{codbar}; marca e unidade, se o
+// documento tiver (marca, unidade); categoria = categoriaProdutoEstabelecimentoId com o nome da
+// categoria antiga da loja. Preco e estoque nao vao.
+export function produtoAntigoParaOBanco(produto = {}, categorias = new Map()) {
+  const codigo = String(produto?.codbar ?? '').trim();
+  const nome = textoOuNada(produto?.nomeLongo) ?? textoOuNada(produto?.nomeCurto);
+  if (!nome || !codigoDeBarrasValido(codigo)) return null;
+  const imagem = Array.isArray(produto.imgNames) ? produto.imgNames.map(textoOuNada).find(Boolean) : null;
+  const categoriaId = textoOuNada(produto.categoriaProdutoEstabelecimentoId);
+  return {
+    nome,
+    codigo,
+    marca: textoOuNada(produto.marca),
+    unidade: textoOuNada(produto.unidade),
+    categoria: categoriaId ? { id: categoriaId, nome: textoOuNada(categorias.get(categoriaId)?.nome) } : null,
+    subcategoria: null,
+    fotoDeOrigem: `produtos/${imagem || codigo}`,
+  };
+}

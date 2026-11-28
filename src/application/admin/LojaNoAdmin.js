@@ -6,8 +6,8 @@ import {
 } from '../../domain/cadastro/validacoes.js';
 import { quandoIso } from './PedidosDeLoja.js';
 import {
-  PASTA_DOS_PRODUTOS_FORA_DO_BANCO, casoDaExclusao, clienteDoPedido, pagamentoAprovadoPeloSafrapay, pastasDaLojaNoStorage,
-  pedidoDeTeste, produtoParaOBanco,
+  COLECOES_DO_FORMATO_ANTIGO, PASTA_DOS_PRODUTOS_FORA_DO_BANCO, PRODUTOS_DO_FORMATO_ANTIGO, casoDaExclusao, clienteDoPedido, pagamentoAprovadoPeloSafrapay, pastasDaLojaNoStorage,
+  pedidoDeTeste, produtoAntigoParaOBanco, produtoParaOBanco,
 } from '../../domain/loja/exclusaoDaLoja.js';
 
 // Estabelecimentos > abrir uma loja (Admin, rodada de 13/10/2026): contas da loja e se cada
@@ -440,7 +440,10 @@ export class LojaNoAdmin {
       colecao: colecao.id,
       documentos: Number((await colecao.count().get()).data()?.count) || 0,
     })));
-    const totalProdutos = Number(produtos.data()?.count) || 0;
+    // B57-25, itens 3a e 3e: o formato antigo da loja entra na contagem; o que nao sai so e contado.
+    const [formatoAntigo, naoSaem] = await Promise.all([this.contagemDoFormatoAntigo(loja), this.contagemDoQueNaoSai(loja)]);
+    const totalProdutos = (Number(produtos.data()?.count) || 0)
+      + PRODUTOS_DO_FORMATO_ANTIGO.reduce((soma, colecao) => soma + formatoAntigo[colecao], 0);
     const contados = Number(pedidos.data()?.count) || 0;
     const lidos = contados > 0 ? await this.pedidosDaLoja(loja) : null;
     // Contagem e leitura sao duas consultas: vale a que achou mais pedidos.
@@ -450,6 +453,8 @@ export class LojaNoAdmin {
     });
     const sai = [{ colecao: '(documento da loja)', documentos: 1 }, ...contagens];
     if (caso === 'so_teste') sai.push({ colecao: 'PurchaseRequests (pedidos de teste)', documentos: lidos.deTeste.length });
+    Object.entries(formatoAntigo).filter(([, quantos]) => quantos > 0)
+      .forEach(([colecao, quantos]) => sai.push({ colecao: `${colecao} (formato antigo)`, documentos: quantos }));
     return {
       lojaId: loja.id,
       nome: loja.data()?.name || loja.data()?.nomeEstabelecimento || loja.id,
@@ -459,6 +464,67 @@ export class LojaNoAdmin {
       caso,
       podeExcluir: caso !== 'com_pedidos',
       sai,
+      formatoAntigo,
+      naoSaem,
+    };
+  }
+
+  // ===== Formato antigo (cola do Thay B57-25, item 3) =====
+
+  // Consultas de cada colecao do formato antigo que acham os documentos desta loja (e so dela): o id
+  // da loja no campo; companyReference igual a referencia da loja ou ao caminho em texto.
+  consultasDoFormatoAntigo(loja, { colecao, campo, referencia }) {
+    const colecaoRef = this.firestore.collection(colecao);
+    if (!referencia) return [colecaoRef.where(campo, '==', loja.id)];
+    return [loja.ref, `estabelecimentos/${loja.id}`, `/estabelecimentos/${loja.id}`].map((valor) => colecaoRef.where(campo, '==', valor));
+  }
+
+  async contagemDoFormatoAntigo(loja) {
+    const contagem = {};
+    await Promise.all(COLECOES_DO_FORMATO_ANTIGO.map(async (definicao) => {
+      const totais = await Promise.all(this.consultasDoFormatoAntigo(loja, definicao)
+        .map(async (consulta) => Number((await consulta.count().get()).data()?.count) || 0));
+      let total = totais.reduce((soma, valor) => soma + valor, 0);
+      if (definicao.peloId) {
+        const documento = await this.firestore.collection(definicao.colecao).doc(loja.id).get();
+        // O documento com o id da loja que tambem tem o campo ja entrou pela consulta.
+        if (documento.exists && documento.data()?.[definicao.campo] !== loja.id) total += 1;
+      }
+      contagem[definicao.colecao] = total;
+    }));
+    return Object.fromEntries(COLECOES_DO_FORMATO_ANTIGO.map(({ colecao }) => [colecao, contagem[colecao]]));
+  }
+
+  // Documentos do formato antigo desta loja, sem repetir: { colecao, snapshot }.
+  async documentosDoFormatoAntigo(loja) {
+    const porCaminho = new Map();
+    for (const definicao of COLECOES_DO_FORMATO_ANTIGO) {
+      for (const consulta of this.consultasDoFormatoAntigo(loja, definicao)) {
+        (await consulta.get()).docs.forEach((documento) => porCaminho.set(documento.ref.path, { colecao: definicao.colecao, snapshot: documento }));
+      }
+      if (definicao.peloId) {
+        const documento = await this.firestore.collection(definicao.colecao).doc(loja.id).get();
+        if (documento.exists) porCaminho.set(documento.ref.path, { colecao: definicao.colecao, snapshot: documento });
+      }
+    }
+    return [...porCaminho.values()];
+  }
+
+  // 3e: fora da exclusao, so contados: AgenteVendas (estabelecimentoId; a colecao tambem guarda, por
+  // cliente, conversas com outras lojas), PurchaseReviews (companyId), Coupons (establishmentIds: um
+  // cupom pode valer em varias lojas) e usersEstabelecimento (o documento que a loja aponta em
+  // userEstabelecimento, como o admin antigo grava).
+  async contagemDoQueNaoSai(loja) {
+    const contar = async (consulta) => Number((await consulta.count().get()).data()?.count) || 0;
+    const usuarioId = typeof loja.data()?.userEstabelecimento === 'string' ? loja.data().userEstabelecimento.trim() : '';
+    const [agente, avaliacoes, cupons, usuario] = await Promise.all([
+      contar(this.firestore.collection('AgenteVendas').where('estabelecimentoId', '==', loja.id)),
+      contar(this.firestore.collection('PurchaseReviews').where('companyId', '==', loja.id)),
+      contar(this.firestore.collection('Coupons').where('establishmentIds', 'array-contains', loja.id)),
+      usuarioId && !usuarioId.includes('/') ? this.firestore.collection('usersEstabelecimento').doc(usuarioId).get() : null,
+    ]);
+    return {
+      AgenteVendas: agente, PurchaseReviews: avaliacoes, Coupons: cupons, usersEstabelecimento: usuario?.exists ? 1 : 0,
     };
   }
 
@@ -481,6 +547,16 @@ export class LojaNoAdmin {
     // So leitura ate a copia: tudo abaixo da loja, os pedidos de teste dela, as fotos e as contas.
     const documentos = await this.documentosAbaixo(loja.ref);
     for (const pedido of pedidos.deTeste) documentos.push(...await this.documentosAbaixo(pedido));
+    // B57-25, item 3b: o formato antigo da loja, com as subcolecoes (chat/{id}/mensagens...).
+    const antigos = await this.documentosDoFormatoAntigo(loja);
+    const antigosComSubcolecao = new Set();
+    for (let inicio = 0; inicio < antigos.length; inicio += 50) {
+      const partes = await Promise.all(antigos.slice(inicio, inicio + 50).map(({ snapshot }) => this.documentosAbaixo(snapshot.ref)));
+      partes.forEach((parte, indice) => {
+        documentos.push(...parte);
+        if (parte.length > 1) antigosComSubcolecao.add(antigos[inicio + indice].snapshot.ref.path);
+      });
+    }
     const fotos = await this.fotosDaLoja(loja.id);
     const plano = await this.contasDaExclusao(loja);
     const ligacoes = await this.ligacoesDaLoja(loja);
@@ -493,7 +569,9 @@ export class LojaNoAdmin {
     // apagado.
     let produtosForaDoBanco;
     try {
-      produtosForaDoBanco = await this.guardarProdutosForaDoBanco({ loja, nome: previa.nome, documentos, copiaId: copia.id });
+      produtosForaDoBanco = await this.guardarProdutosForaDoBanco({
+        loja, nome: previa.nome, documentos, antigos, copiaId: copia.id,
+      });
     } catch (error) {
       await copia.set({ situacao: 'falhou' }, { merge: true }).catch(() => {});
       throw new AppError(TEXTO_COPIA_FALHOU, { statusCode: 503, code: 'loja_copia_falhou', cause: error });
@@ -501,6 +579,17 @@ export class LojaNoAdmin {
 
     for (const pedido of pedidos.deTeste) await this.firestore.recursiveDelete(pedido);
     await this.firestore.recursiveDelete(loja.ref);
+    // B57-25, item 3d: o formato antigo, depois da copia, em lotes; com subcolecao, recursiveDelete.
+    const semSubcolecao = [];
+    for (const { snapshot } of antigos) {
+      if (antigosComSubcolecao.has(snapshot.ref.path)) await this.firestore.recursiveDelete(snapshot.ref);
+      else semSubcolecao.push(snapshot.ref);
+    }
+    for (let inicio = 0; inicio < semSubcolecao.length; inicio += 400) {
+      const lote = this.firestore.batch();
+      semSubcolecao.slice(inicio, inicio + 400).forEach((ref) => lote.delete(ref));
+      await lote.commit();
+    }
     const fotosComFalha = [];
     for (const foto of fotos) {
       try {
@@ -513,7 +602,7 @@ export class LojaNoAdmin {
     const ligacoesApagadas = await this.apagarLigacoes(ligacoes);
     const sai = this.oQueSai(loja, documentos, fotos);
     await copia.update({
-      situacao: 'excluida', excluidaEm: this.agora(), sai, contas, fotosComFalha, ligacoes: ligacoesApagadas, produtosForaDoBanco,
+      situacao: 'excluida', excluidaEm: this.agora(), sai, contas, fotosComFalha, ligacoes: ligacoesApagadas, produtosForaDoBanco, naoSaem: previa.naoSaem,
     });
     return {
       ...previa, excluida: true, documento: loja.data(), copiaId: copia.id, sai, fotos: fotos.length, fotosComFalha, contas, ligacoes: ligacoesApagadas, produtosForaDoBanco,
@@ -526,13 +615,21 @@ export class LojaNoAdmin {
   // foto copiada para produtosForaDoBanco/{loja}/{codigo}/ no Storage e a loja de origem. Preco e
   // estoque nao vao. Foto que nao esta no Storage: o produto vai sem foto. Outra falha: a guarda para.
   async guardarProdutosForaDoBanco({
-    loja, nome, documentos, copiaId,
+    loja, nome, documentos, antigos = [], copiaId,
   }) {
     const prefixo = `${loja.ref.path}/Products/`;
     const porCodigo = new Map();
     documentos.forEach(({ caminho, dados }) => {
       if (!caminho.startsWith(prefixo) || caminho.slice(prefixo.length).includes('/')) return;
       const produto = produtoParaOBanco(dados);
+      if (produto && !porCodigo.has(produto.codigo)) porCodigo.set(produto.codigo, produto);
+    });
+    // B57-25, item 3c: os produtos do formato antigo (produtos e produtosInconsistentes), com a mesma
+    // regra; o produto do formato novo com o mesmo codigo vale primeiro.
+    const categoriasAntigas = new Map(antigos.filter(({ colecao }) => colecao === 'categoriasProdutosEstabelecimentos')
+      .map(({ snapshot }) => [snapshot.id, snapshot.data() || {}]));
+    antigos.filter(({ colecao }) => PRODUTOS_DO_FORMATO_ANTIGO.includes(colecao)).forEach(({ snapshot }) => {
+      const produto = produtoAntigoParaOBanco(snapshot.data() || {}, categoriasAntigas);
       if (produto && !porCodigo.has(produto.codigo)) porCodigo.set(produto.codigo, produto);
     });
     const candidatos = [...porCodigo.values()];
@@ -750,6 +847,9 @@ export class LojaNoAdmin {
     documentos.forEach(({ caminho }) => {
       let chave = 'PurchaseRequests (pedidos de teste)';
       if (caminho === loja.ref.path) chave = '(documento da loja)';
+      else if (!caminho.startsWith('PurchaseRequests/') && !caminho.startsWith(`${loja.ref.path}/`)) {
+        chave = `${caminho.split('/').filter((_, indice) => indice % 2 === 0).join('/')} (formato antigo)`;
+      }
       else if (caminho.startsWith(`${loja.ref.path}/`)) {
         chave = caminho.slice(loja.ref.path.length + 1).split('/').filter((_, indice) => indice % 2 === 0).join('/');
       }
