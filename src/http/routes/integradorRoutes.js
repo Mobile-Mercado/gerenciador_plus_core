@@ -8,14 +8,18 @@ import { asyncHandler } from '../middlewares/asyncHandler.js';
 //   logs, ou Admin da plataforma na loja escolhida por X-Loja-Alvo).
 // - GET /mes?mes=aaaa-mm (Cola 102, item 4): { mes, agora, segmentos: [{ estado, de, ate }] }, a linha do
 //   tempo do mes (padrao: o mes atual de Sao Paulo).
+// - GET /alterados-hoje?dia=aaaa-mm-dd (Cola 103, item 2): o mesmo numero para um dia passado (lista
+//   "Hoje" e cabecalho de cada dia nos Logs). Sem o dia: hoje.
+const diaSchema = z.object({ dia: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 const mesSchema = z.object({ mes: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() });
 
 export function createIntegradorRoutes({ alteradosHoje, linhaDoMes = null, requirePermission, accountForRequest }) {
   const router = Router();
 
   router.get('/alterados-hoje', requirePermission('logs.view'), asyncHandler(async (request, response) => {
+    const { dia } = diaSchema.parse(request.query ?? {});
     const conta = await accountForRequest(request);
-    response.json({ data: await alteradosHoje.contar({ lojaId: conta.establishmentId }) });
+    response.json({ data: await alteradosHoje.contar({ lojaId: conta.establishmentId, dia: dia ?? null }) });
   }));
 
   if (linhaDoMes) {

@@ -18,13 +18,15 @@ export class FirestoreAlteradosHojeRepository {
     this.pagina = pagina;
   }
 
-  async itensDesde({ lojaId, desde }) {
+  // Cola 103, item 2: `ate` (exclusivo, opcional) limita ao dia pedido.
+  async itensDesde({ lojaId, desde, ate = null }) {
     const colecao = this.firestore.collection('estabelecimentos').doc(lojaId).collection(ITENS_DO_INTEGRADOR);
     const itens = [];
     let ultimo = null;
     while (itens.length < MAXIMO) {
-      let consulta = colecao
-        .where('at', '>=', this.paraData(desde))
+      let consulta = colecao.where('at', '>=', this.paraData(desde));
+      if (ate) consulta = consulta.where('at', '<', this.paraData(ate));
+      consulta = consulta
         .orderBy('at')
         .select(...CAMPOS)
         .limit(this.pagina);

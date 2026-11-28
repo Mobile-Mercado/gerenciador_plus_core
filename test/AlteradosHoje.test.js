@@ -69,7 +69,7 @@ test('Cola 100: cada produto conta uma vez; motivo, pesavel, promocao mantida e 
 
 test('Cola 100: so os itens de hoje da loja, em paginas, e o resultado guardado por 60 s', async () => {
   const { banco, alteradosHoje, mudarHora } = montar({ pagina: 3 });
-  assert.deepEqual(await alteradosHoje.contar({ lojaId: 'loja-1' }), { dia: '2026-11-28', alterados: 6, preco: 3, estoque: 1, situacao: 3 });
+  assert.deepEqual(await alteradosHoje.contar({ lojaId: 'loja-1' }), { dia: '2026-11-28', alterados: 6, preco: 3, estoque: 0, situacao: 3 });
   const leituras = banco.leituras;
   assert.ok(leituras >= 5, 'leu em paginas de 3');
   await alteradosHoje.contar({ lojaId: 'loja-1' });
@@ -100,7 +100,7 @@ test('Cola 100: GET /api/integrador/alterados-hoje pela conta, com a permissao d
     return { status: r.status, corpo: await r.json() };
   };
   try {
-    assert.deepEqual(await chamar('uid-dono'), { status: 200, corpo: { data: { dia: '2026-11-28', alterados: 6, preco: 3, estoque: 1, situacao: 3 } } });
+    assert.deepEqual(await chamar('uid-dono'), { status: 200, corpo: { data: { dia: '2026-11-28', alterados: 6, preco: 3, estoque: 0, situacao: 3 } } });
     assert.equal((await chamar('uid-logs')).status, 200);
     assert.equal((await chamar('uid-func')).status, 403);
   } finally {
@@ -127,9 +127,63 @@ test('Cola 102: divisao em preco, estoque e situacao, cada produto uma vez em ca
   assert.deepEqual(partesDoItem({ action: 'updated', activeFrom: true, activeTo: false }), ['situacao']);
   assert.deepEqual(partesDoItem({ action: 'created' }), ['situacao']);
   assert.deepEqual(partesDoItem({ action: 'updated', stockFrom: 2, stockTo: 2 }), []);
-  // Hoje da loja-1 (sem ontem e sem a loja-2): 789001 em preco e estoque (tres arquivos, conta uma vez).
+  // Hoje da loja-1 (sem ontem e sem a loja-2): 789001 mudou preco e estoque e conta so em preco (Cola 103).
   const deHoje = Object.entries(itensDeExemplo())
     .filter(([caminho, item]) => caminho.startsWith(ITENS) && item.at >= em('2026-11-28T03:00:00Z'))
     .map(([, item]) => item);
-  assert.deepEqual(contarPartes(deHoje), { total: 6, preco: 3, estoque: 1, situacao: 3 });
+  assert.deepEqual(contarPartes(deHoje), { total: 6, preco: 3, estoque: 0, situacao: 3 });
+});
+
+// Cola 103, item 1: cada produto em uma parte so (situacao > preco > estoque); a soma das partes e o total.
+// Falha com o codigo de antes (Cola 102): 789001 entrava em preco e em estoque e a soma passava do total.
+test('Cola 103: cada produto em uma parte so, pela mudanca mais importante, e a soma das partes e o total', () => {
+  const item = (barCode, mudancas) => ({ barCode, action: 'updated', ...mudancas });
+  const preco = { priceFrom: 1, priceTo: 2 };
+  const estoque = { stockFrom: 1, stockTo: 2 };
+  const situacao = { activeFrom: true, activeTo: false };
+  // O mesmo do caso da Zero Grau de 28/11 em miniatura: as combinacoes que apareceram.
+  const itens = [
+    item('a', estoque),
+    item('b', { ...estoque, ...situacao }),
+    item('c', { ...estoque, ...preco }),
+    item('d', preco),
+    item('e', { ...estoque, ...preco, ...situacao }),
+    item('f', situacao),
+    // Mudancas em arquivos diferentes do mesmo produto juntam no dia.
+    item('g', estoque), item('g', preco),
+    { barCode: 'h', action: 'created' },
+  ];
+  assert.deepEqual(contarPartes(itens), { total: 8, situacao: 4, preco: 3, estoque: 1 });
+  // A soma e o total em qualquer combinacao (todas as 7 combinacoes de preco, estoque e situacao,
+  // repetidas em arquivos diferentes e em ordens diferentes).
+  const combinacoes = [preco, estoque, situacao];
+  for (let rodada = 0; rodada < 50; rodada += 1) {
+    const lote = [];
+    for (let produto = 0; produto < 40; produto += 1) {
+      const mascara = 1 + ((produto * 7 + rodada * 3) % 7);
+      combinacoes.forEach((mudanca, indice) => {
+        if (mascara & (1 << indice)) lote.push(item(`p${produto}`, mudanca));
+      });
+    }
+    lote.sort(() => (rodada % 2 ? 1 : -1));
+    const c = contarPartes(lote);
+    assert.equal(c.preco + c.estoque + c.situacao, c.total, `rodada ${rodada}`);
+    assert.equal(c.total, 40);
+  }
+});
+
+// Cola 103, item 2: o mesmo numero para um dia passado (lista "Hoje" e cabecalho de cada dia).
+test('Cola 103: contagem de um dia passado pela rota, so com os itens daquele dia; dia futuro ou invalido e recusado', async () => {
+  const { banco, alteradosHoje } = montar();
+  // 28/11 02:59:59 UTC e 27/11 em Sao Paulo: o 789012 (preco) e o unico item desse dia.
+  assert.deepEqual(await alteradosHoje.contar({ lojaId: 'loja-1', dia: '2026-11-27' }),
+    { dia: '2026-11-27', alterados: 1, preco: 1, estoque: 0, situacao: 0 });
+  assert.deepEqual(await alteradosHoje.contar({ lojaId: 'loja-1', dia: '2026-11-28' }),
+    { dia: '2026-11-28', alterados: 6, preco: 3, estoque: 0, situacao: 3 });
+  // Dia passado fica guardado (10 min): segunda pergunta nao rele.
+  const leituras = banco.leituras;
+  await alteradosHoje.contar({ lojaId: 'loja-1', dia: '2026-11-27' });
+  assert.equal(banco.leituras, leituras);
+  await assert.rejects(alteradosHoje.contar({ lojaId: 'loja-1', dia: '2026-11-29' }), /Dia inválido/);
+  await assert.rejects(alteradosHoje.contar({ lojaId: 'loja-1', dia: '2026-13-01' }), /Dia inválido/);
 });

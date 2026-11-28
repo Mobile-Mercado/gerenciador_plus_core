@@ -25,6 +25,12 @@ export function inicioDoDiaEmSaoPaulo(agora) {
   return new Date(Date.parse(`${diaEmSaoPaulo(agora)}T00:00:00Z`) + FUSO_MS);
 }
 
+// Cola 103, item 2: comeco e fim (exclusivo) de um dia "aaaa-mm-dd" de Sao Paulo.
+export function limitesDoDia(dia) {
+  const desde = new Date(Date.parse(`${dia}T00:00:00Z`) + FUSO_MS);
+  return { desde, ate: new Date(desde.getTime() + 24 * 60 * 60 * 1000) };
+}
+
 function preenchido(valor) {
   return valor !== null && valor !== undefined;
 }
@@ -51,8 +57,7 @@ function codigoDoItem(item) {
 }
 
 // Cola 102, item 2: o que mudou no produto, para a divisao "preco · estoque · situacao" da faixa.
-// Produto novo conta em situacao (entrou no app). Um produto pode estar em mais de uma parte; o total
-// conta cada produto uma vez.
+// Produto novo conta em situacao (entrou no app).
 export function partesDoItem(item) {
   if (!itemMudouOProduto(item)) return [];
   if (item.action === 'created') return ['situacao'];
@@ -65,23 +70,30 @@ export function partesDoItem(item) {
   return partes;
 }
 
+// Cola 103, item 1: cada produto entra em uma parte so, pela mudanca mais importante do dia, nesta
+// ordem: situacao, depois preco, depois estoque. A soma das tres partes e o total. Antes (Cola 102) o
+// produto entrava em todas as partes que mudou e a soma passava do total (Zero Grau, 28/11: 132 + 691 +
+// 98 = 921 para 752).
+export const ORDEM_DAS_PARTES = Object.freeze(['situacao', 'preco', 'estoque']);
+
 // { total, preco, estoque, situacao }: produtos distintos (codigo de barras) do dia.
 export function contarPartes(itens) {
-  const conjuntos = { total: new Set(), preco: new Set(), estoque: new Set(), situacao: new Set() };
+  const porProduto = new Map();
   for (const item of itens) {
     const partes = partesDoItem(item);
     if (!partes.length) continue;
     const codigo = codigoDoItem(item);
     if (!codigo) continue;
-    conjuntos.total.add(codigo);
-    partes.forEach((parte) => conjuntos[parte].add(codigo));
+    const doProduto = porProduto.get(codigo) ?? new Set();
+    partes.forEach((parte) => doProduto.add(parte));
+    porProduto.set(codigo, doProduto);
   }
-  return {
-    total: conjuntos.total.size,
-    preco: conjuntos.preco.size,
-    estoque: conjuntos.estoque.size,
-    situacao: conjuntos.situacao.size,
-  };
+  const contagem = { total: porProduto.size, preco: 0, estoque: 0, situacao: 0 };
+  for (const partes of porProduto.values()) {
+    const principal = ORDEM_DAS_PARTES.find((parte) => partes.has(parte));
+    contagem[principal] += 1;
+  }
+  return contagem;
 }
 
 export function contarAlterados(itens) {
