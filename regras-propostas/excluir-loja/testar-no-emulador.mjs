@@ -30,7 +30,15 @@ class BucketEmMemoria {
   async getFiles({ prefix }) { return [[...this.arquivos].filter((nome) => nome.startsWith(prefix)).map((nome) => this.file(nome))]; }
 
   file(nome) {
-    return { name: nome, metadata: { size: '10', contentType: 'image/webp' }, delete: async () => { this.apagados.push(nome); this.arquivos.delete(nome); } };
+    return {
+      name: nome,
+      metadata: { size: '10', contentType: 'image/webp' },
+      delete: async () => { this.apagados.push(nome); this.arquivos.delete(nome); },
+      copy: async (destino) => {
+        if (!this.arquivos.has(nome)) throw Object.assign(new Error('No such object'), { code: 404 });
+        this.arquivos.add(destino);
+      },
+    };
   }
 }
 
@@ -132,6 +140,23 @@ await caso('recusa: pedido real na loja-1 (2a), nada sai', async () => {
   const antes = await todos();
   await assert.rejects(montar().lojas.excluir('loja-1', 'Mercearia do Lucas', {}), (erro) => erro.code === 'loja_com_pedidos');
   assert.deepEqual([...(await todos()).keys()].sort(), [...antes.keys()].sort());
+});
+
+// Cola do Thay B57-21, itens 3 e 6: produto fora do banco guardado (consulta de verdade no
+// produtosMobile) e o Users.id do dono de uma loja so deixa de apontar para a loja excluida.
+await semear();
+await caso('B57-21: produto fora do banco guardado, o do banco nao; Users.id do dono sai da loja excluida', async () => {
+  await banco.doc('estabelecimentos/loja-1/Products/p2').set({ name: 'Arroz novo', barCode: '7891000100103', currentPrice: 9 });
+  await banco.doc('estabelecimentos/loja-1/Products/p3').set({ name: 'Feijao do banco', barCode: '7891234567895' });
+  await banco.doc('produtosMobile/m1').set({ codbar: '7891234567895' });
+  await banco.doc('Users/u-sozinho').set({ id: 'loja-1', userAuthId: 'uid-sozinho' });
+  const { lojas } = montar();
+  await lojas.excluir('loja-1', 'Mercearia do Lucas', {});
+  const guardados = (await banco.collection('produtosForaDoBanco').get()).docs.map((documento) => documento.id);
+  assert.deepEqual(guardados, ['loja-1_7891000100103']);
+  assert.equal((await banco.doc('produtosForaDoBanco/loja-1_7891000100103').get()).data().currentPrice, undefined);
+  assert.equal((await banco.doc('Users/u-sozinho').get()).data().id, 'u-sozinho');
+  assert.equal((await banco.doc('Users/uid-dono').get()).data().id, 'loja-10');
 });
 
 casos.forEach(([nome, situacao]) => console.log(`${situacao === 'ok' ? 'ok    ' : 'FALHOU'} ${nome}${situacao === 'ok' ? '' : ` -> ${situacao}`}`));
