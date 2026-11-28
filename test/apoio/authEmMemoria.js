@@ -36,6 +36,14 @@ export class AuthEmMemoria {
     this.contas.delete(uid);
   }
 
+  // Desligar a conta (disabled), da exclusao da loja (cola B57-20).
+  async updateUser(uid, dados = {}) {
+    const conta = this.contas.get(uid);
+    if (!conta) throw this.erro('auth/user-not-found');
+    if (dados.disabled !== undefined) conta.disabled = dados.disabled === true;
+    return structuredClone(conta);
+  }
+
   async setCustomUserClaims(uid, claims) {
     const conta = this.contas.get(uid);
     if (!conta) throw this.erro('auth/user-not-found');
