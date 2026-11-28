@@ -23,9 +23,12 @@ export function createAdminAuditMiddleware({ firestore, serverTimestamp = () => 
         ...(response.locals?.auditoria || {}),
       };
       const quando = serverTimestamp();
+      // Loja excluida de vez (cola B57-20, item 2e): o registro fica so no adminAuditLogs, sem recriar
+      // nada debaixo dela.
+      const lojasExcluidas = new Set(response.locals?.lojasExcluidas || []);
       const escritas = [
         firestore.collection('adminAuditLogs').add({ uid: request.auth?.uid || null, ...details, em: quando }),
-        ...lojas.map((lojaId) => firestore
+        ...lojas.filter((lojaId) => !lojasExcluidas.has(lojaId)).map((lojaId) => firestore
           .collection('estabelecimentos').doc(lojaId).collection('AdminAuditLogs')
           .add({ action: 'admin_plataforma', performedBy: request.auth?.uid || null, details, timestamp: quando })),
       ];

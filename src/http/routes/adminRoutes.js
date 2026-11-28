@@ -402,12 +402,24 @@ export function createAdminRoutes({
     response.json({ data: await lojaNoAdmin.previaDaExclusao(request.params.lojaId) });
   }));
 
-  // Excluir so loja sem pedidos e sem produtos, com o nome digitado; o documento como estava vai
-  // para o adminAuditLogs.
+  // Excluir de vez (cola do Thay B57-20): loja sem pedidos, ou so com pedidos de teste sem pagamento
+  // aprovado, com o nome digitado. O registro do Admin (adminAuditLogs) leva quem fez (uid e e-mail),
+  // quando (em), o que saiu, o documento da loja como estava, a copia de 30 dias e as contas mexidas.
   router.delete('/estabelecimentos/:lojaId', asyncHandler(async (request, response) => {
     const { confirmacaoNome } = excluirLojaSchema.parse(request.body || {});
-    const { documento, ...resultado } = await lojaNoAdmin.excluir(request.params.lojaId, confirmacaoNome);
-    response.locals.auditoria = { acao: 'excluir_loja', documento, sai: resultado.sai };
+    const { documento, ...resultado } = await lojaNoAdmin.excluir(request.params.lojaId, confirmacaoNome, atorDe(request));
+    response.locals.auditoria = {
+      acao: 'excluir_loja',
+      lojaId: resultado.lojaId,
+      nome: resultado.nome,
+      caso: resultado.caso,
+      copiaId: resultado.copiaId,
+      documento,
+      sai: resultado.sai,
+      fotosComFalha: resultado.fotosComFalha,
+      contas: resultado.contas,
+    };
+    response.locals.lojasExcluidas = [resultado.lojaId];
     response.json({ data: resultado });
   }));
 
