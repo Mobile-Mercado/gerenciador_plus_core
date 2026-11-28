@@ -159,6 +159,46 @@ await caso('B57-21: produto fora do banco guardado, o do banco nao; Users.id do 
   assert.equal((await banco.doc('Users/uid-dono').get()).data().id, 'loja-10');
 });
 
+// Cola do Thay B57-25, item 3: o formato antigo (colecoes de topo) com duas lojas no Firestore de
+// verdade: a previa soma os produtos antigos, a exclusao copia e apaga so os da loja-1, guarda o
+// produto antigo fora do banco e so conta AgenteVendas, PurchaseReviews, Coupons e usersEstabelecimento.
+await semear();
+await caso('B57-25: formato antigo da loja-1 sai; o da loja-10 e o que so e contado ficam', async () => {
+  const antigos = (loja) => ({
+    [`produtos/pa-${loja}`]: { estabelecimentoId: loja, nomeLongo: 'Arroz Antigo', codbar: '7891000100103', preco: 5 },
+    [`produtosInconsistentes/pi-${loja}`]: { estabelecimentoId: loja, nomeCurto: 'X', codbar: '1' },
+    [`categoriasProdutosEstabelecimentos/cat-${loja}`]: { estabelecimentoId: loja, nome: 'Mercearia' },
+    [`destaques/d-${loja}`]: { estabelecimentoId: loja },
+    [`chat/c-${loja}`]: { estabelecimentoId: loja },
+    [`chat/c-${loja}/mensagens/m1`]: { texto: 'oi' },
+    [`CompanyProducts/cp-${loja}`]: { companyReference: banco.doc(`estabelecimentos/${loja}`) },
+    [`taxaEstabelecimentos/${loja}`]: { taxa: 1 },
+    [`subtituloEstabelecimento/${loja}`]: { texto: 's' },
+    [`estabelecimentosAcessos/${loja}`]: { acessos: 1 },
+    [`AgenteVendas/u-${loja}`]: { estabelecimentoId: loja },
+    [`PurchaseReviews/r-${loja}`]: { companyId: loja },
+  });
+  for (const [caminho, valor] of Object.entries({ ...antigos('loja-1'), ...antigos('loja-10'), 'Coupons/cup': { establishmentIds: ['loja-1', 'loja-10'] } })) {
+    await banco.doc(caminho).set(valor);
+  }
+  const { lojas } = montar();
+  const previa = await lojas.previaDaExclusao('loja-1');
+  assert.equal(previa.produtos, 3, '1 Products + 1 produtos + 1 produtosInconsistentes');
+  assert.deepEqual(previa.naoSaem, { AgenteVendas: 1, PurchaseReviews: 1, Coupons: 1, usersEstabelecimento: 0 });
+  const antes = await todos();
+  const resultado = await lojas.excluir('loja-1', 'Mercearia do Lucas', {});
+  const depois = await todos();
+  const saem = Object.keys(antigos('loja-1')).filter((caminho) => !/^(AgenteVendas|PurchaseReviews)\//.test(caminho));
+  saem.forEach((caminho) => assert.equal(depois.has(caminho), false, caminho));
+  Object.keys(antigos('loja-10')).forEach((caminho) => assert.deepEqual(depois.get(caminho), antes.get(caminho), caminho));
+  ['AgenteVendas/u-loja-1', 'PurchaseReviews/r-loja-1', 'Coupons/cup'].forEach((caminho) => assert.ok(depois.has(caminho), caminho));
+  const copiados = [...depois.entries()].filter(([caminho]) => caminho.startsWith(`lojasExcluidas/${resultado.copiaId}/documentosDaLoja/`)).map(([, valor]) => valor.caminho);
+  saem.forEach((caminho) => assert.ok(copiados.includes(caminho), caminho));
+  const guardado = depois.get('produtosForaDoBanco/loja-1_7891000100103');
+  assert.equal(guardado.nome, 'Arroz Antigo');
+  assert.equal(guardado.preco, undefined);
+});
+
 casos.forEach(([nome, situacao]) => console.log(`${situacao === 'ok' ? 'ok    ' : 'FALHOU'} ${nome}${situacao === 'ok' ? '' : ` -> ${situacao}`}`));
 const falhas = casos.filter(([, situacao]) => situacao !== 'ok').length;
 console.log(`\n${casos.length} casos, ${falhas} fora do esperado.`);
