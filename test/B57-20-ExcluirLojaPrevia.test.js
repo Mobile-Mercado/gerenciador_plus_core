@@ -70,7 +70,8 @@ test('B57-20 2a: pedido de teste com pagamento aprovado pelo SafraPay nao deixa 
     { purchasePayment: { paymentStatus: 'paid' } },
     { purchasePayment: { paymentStatus: 'paidAwaitingConfirmation', responseCode: '00', authorizationCode: 'A1' } },
     { purchasePayment: { paymentStatus: 'refunded' } },
-    { purchasePayment: { paymentStatus: 'canceled', authorizationCode: 'HMLTEST' } },
+    // Cola B57-21, item 5: o 'HMLTEST' da homologacao saiu daqui (conta como teste).
+    { purchasePayment: { paymentStatus: 'canceled', authorizationCode: 'A9' } },
     { paymentStatus: 'captured' },
   ];
   for (const extra of aprovados) {

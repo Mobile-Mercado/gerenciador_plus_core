@@ -4,8 +4,17 @@
 // Pedido de teste: a mesma regra do resto do Core (functions/hourlySalesAggregation.js, isTestOrder,
 // e web src/features/orders/testOrders.js): isTest ou isTestAccount no proprio pedido, ou o cliente
 // marcado como conta de teste (Users/{cliente}.isTestAccount) para o pedido antigo sem o espelho.
+// Cola do Thay B57-21, item 5: o pedido pago na homologacao do SafraPay (authorizationCode 'HMLTEST')
+// tambem conta como teste.
 export function pedidoDeTeste(pedido = {}, { contaDeTeste = false } = {}) {
-  return pedido?.isTest === true || pedido?.isTestAccount === true || contaDeTeste === true;
+  return pedido?.isTest === true || pedido?.isTestAccount === true || contaDeTeste === true || pagoNaHomologacao(pedido);
+}
+
+// Codigo de autorizacao 'HMLTEST': o ambiente de homologacao da Safrapay (DeliveryByCodeUseCase.js),
+// que nunca conta como pagamento.
+export function pagoNaHomologacao(pedido = {}) {
+  const pagamento = pedido?.purchasePayment && typeof pedido.purchasePayment === 'object' ? pedido.purchasePayment : {};
+  return String(pagamento.authorizationCode ?? '').trim().toUpperCase() === 'HMLTEST';
 }
 
 // Cliente do pedido: clientId (texto) ou o id de clientReference (Users/{id}), como orderClientId.
@@ -32,10 +41,11 @@ function normalizado(valor) {
 //   - pago pela regra do app (SafrapayPaymentService.isPaidPaymentStatus): 'paid', 'captured',
 //     'approved', '2', '8' ou que contenha paid, captured ou approved ('paidAwaitingConfirmation');
 //   - estornado ou devolvido (refund, estorno, chargeback): so se estorna o que foi aprovado;
-//   - codigo de retorno '00' (aprovado pela adquirente) ou codigo de autorizacao gravado, mesmo o
-//     'HMLTEST' da homologacao.
-// Vale com o pedido marcado como teste: o pedido de teste pago nao deixa a loja sair.
+//   - codigo de retorno '00' (aprovado pela adquirente) ou codigo de autorizacao gravado.
+// Vale com o pedido marcado como teste: o pedido de teste pago nao deixa a loja sair. So o pago na
+// homologacao (authorizationCode 'HMLTEST') nao conta, pela cola do Thay B57-21, item 5.
 export function pagamentoAprovadoPeloSafrapay(pedido = {}) {
+  if (pagoNaHomologacao(pedido)) return false;
   const pagamento = pedido?.purchasePayment && typeof pedido.purchasePayment === 'object' ? pedido.purchasePayment : {};
   const situacoes = [pagamento.paymentStatus, pedido?.paymentStatus].map(normalizado).filter(Boolean);
   const aprovado = situacoes.some((situacao) => situacao === '2' || situacao === '8'
