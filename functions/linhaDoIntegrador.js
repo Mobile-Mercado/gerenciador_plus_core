@@ -21,11 +21,15 @@
 // - normal: o resto do tempo registrado.
 //
 // Primeira passada de cada loja (sem controle): preenche os ultimos 15 dias pelas cargas que ainda
-// existem em IntegrationLogs (duram 15 dias). Pelas cargas so da para ver arquivo: a chegada na pasta
-// (generatedAt, que nas cargas de produto e a data de criacao do arquivo, Cola 99) e a leitura
-// (startedAt). Arquivo que esperou mais de 15 min na pasta = parado, da chegada a leitura; intervalo
-// de mais de 12 h entre chegadas = sem_arquivo; o resto, da primeira chegada em diante = normal.
-// Integrador fechado sem arquivo esperando (a noite, por exemplo) nao aparece por este caminho.
+// existem em IntegrationLogs (duram 15 dias). Regra aprovada pelo Thay (Cola 102, continuacao, item 1):
+// leituras seguidas com intervalo de ate 12 h = normal; lacuna maior fica sem trecho ("Sem registro"
+// na tela). Pelas cargas nao da para separar parado de sem arquivo: em 16-18/11 e em 28/11 a Zero
+// Grau teve o mesmo sinal (arquivos de varios dias criados na pasta de uma vez e lidos em seguida) e as
+// causas provadas foram opostas (Colas 87 e 99). A versao 1 desta regra usava a chegada na pasta e
+// errava nos dois casos; a loja ja gravada com ela e regravada (so antes do fim do preenchimento).
+//
+// Trechos provados (controle.trechosProvados: [{ estado, de, ate, origem }]), gravados a mao com a
+// origem (Cola 102, continuacao, item 2): pintados por cima de tudo no preenchimento.
 
 const ESTADOS = Object.freeze({ NORMAL: 'normal', SEM_ARQUIVO: 'sem_arquivo', PARADO: 'parado' });
 const PRIORIDADE = Object.freeze({ normal: 1, sem_arquivo: 2, parado: 3 });
@@ -36,7 +40,6 @@ const DIA = 24 * HORA;
 const LIMITE_DO_SINAL_MS = 10 * MINUTO;
 const LIMITE_DA_LEITURA_MS = 15 * MINUTO;
 const LIMITE_SEM_ARQUIVO_MS = 12 * HORA;
-const ESPERA_NA_PASTA_MS = 15 * MINUTO;
 const DIAS_DOS_LOGS = 15;
 // Loja que nunca teve linha e esta sem sinal ha mais disto nao entra (integrador desinstalado).
 const SEM_SINAL_PARA_COMECAR_MS = 30 * DIA;
@@ -44,6 +47,7 @@ const FUSO_MS = 3 * HORA; // Sao Paulo, UTC-3 (sem horario de verao desde 2019)
 const COLECAO = 'LinhaDoIntegrador';
 const CONTROLE = 'controle';
 const ORIGEM = 'registrarLinhaDoIntegrador';
+const VERSAO_DO_PREENCHIMENTO = 2;
 
 function emMs(valor) {
   if (valor === null || valor === undefined) return null;
@@ -90,6 +94,19 @@ function pintar(segmentos, de, ate, estado) {
     cursor = Math.max(cursor, s.ate);
   }
   if (cursor < ate) saida.push({ estado, de: cursor, ate });
+  return juntar(saida);
+}
+
+// Pinta [de, ate) com o estado por cima de qualquer outro (trecho provado).
+function substituir(segmentos, de, ate, estado) {
+  if (!(ate > de) || !PRIORIDADE[estado]) return juntar(segmentos);
+  const saida = [];
+  for (const s of segmentos) {
+    if (s.ate <= de || s.de >= ate) { saida.push(s); continue; }
+    if (s.de < de) saida.push({ ...s, ate: de });
+    if (s.ate > ate) saida.push({ ...s, de: ate });
+  }
+  saida.push({ estado, de, ate });
   return juntar(saida);
 }
 
@@ -143,29 +160,29 @@ function pinturasDaPassada({ agora, inicio, comeco, status, ultimaCargaEm }) {
   return { estado, pinturas };
 }
 
-// Primeira passada: as pinturas dos ultimos 15 dias pelas cargas (ver o topo).
-function pinturasDosLogs(cargas, agora) {
+// Preenchimento pelas cargas (ver o topo): normal entre leituras seguidas com ate 12 h de intervalo,
+// e da ultima leitura ate `ate` se tambem for ate 12 h. Lacuna maior fica sem trecho.
+function pinturasDosLogs(cargas, ate) {
   const lidas = cargas
-    .map((c) => {
-      const lida = emMs(c.startedAt) ?? emMs(c.receivedAt);
-      const chegada = emMs(c.generatedAt) ?? lida;
-      return lida === null ? null : { chegada: Math.min(chegada, lida), lida };
-    })
-    .filter(Boolean)
-    .sort((a, b) => a.chegada - b.chegada);
+    .map((c) => emMs(c.startedAt) ?? emMs(c.receivedAt))
+    .filter((ms) => ms !== null && ms <= ate)
+    .sort((a, b) => a - b);
   if (!lidas.length) return { comeco: null, pinturas: [], cargas: 0 };
   const pinturas = [];
-  for (const c of lidas) {
-    if (c.lida - c.chegada > ESPERA_NA_PASTA_MS) pinturas.push({ estado: ESTADOS.PARADO, de: c.chegada, ate: c.lida });
-  }
-  for (let i = 1; i < lidas.length; i += 1) {
-    if (lidas[i].chegada - lidas[i - 1].chegada > LIMITE_SEM_ARQUIVO_MS) {
-      pinturas.push({ estado: ESTADOS.SEM_ARQUIVO, de: lidas[i - 1].chegada, ate: lidas[i].chegada });
+  const seguidas = [...lidas, ate];
+  for (let i = 1; i < seguidas.length; i += 1) {
+    if (seguidas[i] - seguidas[i - 1] <= LIMITE_SEM_ARQUIVO_MS) {
+      pinturas.push({ estado: ESTADOS.NORMAL, de: seguidas[i - 1], ate: seguidas[i] });
     }
   }
-  const comeco = lidas[0].chegada;
-  pinturas.push({ estado: ESTADOS.NORMAL, de: comeco, ate: agora });
-  return { comeco, pinturas, cargas: lidas.length };
+  return { comeco: lidas[0], pinturas, cargas: lidas.length };
+}
+
+// Trechos provados validos do controle (estado conhecido, de < ate).
+function trechosProvados(controle) {
+  return (Array.isArray(controle?.trechosProvados) ? controle.trechosProvados : [])
+    .map((t) => ({ estado: t.estado, de: emMs(t.de), ate: emMs(t.ate) }))
+    .filter((t) => PRIORIDADE[t.estado] && t.de !== null && t.ate !== null && t.ate > t.de);
 }
 
 function lerSegmentos(dados) {
@@ -176,17 +193,30 @@ function lerSegmentos(dados) {
 
 // Aplica as pinturas aos documentos de cada mes, em transacao (duas passadas ao mesmo tempo nao se
 // sobrepoem).
-async function gravarPinturas({ db, lojaId, pinturas, quando, agora }) {
+// `refazerAntesDe`: o que estava gravado antes deste instante sai (antes dele so existe o
+// preenchimento pelas cargas, feito por esta rotina) e e pintado de novo. `provados`: por cima de tudo.
+async function gravarPinturas({ db, lojaId, pinturas, quando, agora, refazerAntesDe = null, provados = [] }) {
   const meses = porMes(pinturas.filter((p) => p.ate > p.de));
+  const provadosPorMes = porMes(provados);
+  Object.keys(provadosPorMes).forEach((mes) => { meses[mes] ??= []; });
+  if (refazerAntesDe !== null) {
+    for (let ms = refazerAntesDe - (DIAS_DOS_LOGS + 1) * DIA; ms < refazerAntesDe; ms += DIA) meses[mesDe(ms)] ??= [];
+    meses[mesDe(refazerAntesDe)] ??= [];
+  }
   const colecao = db.collection('estabelecimentos').doc(lojaId).collection(COLECAO);
   for (const [mes, doMes] of Object.entries(meses)) {
     const ref = colecao.doc(mes);
     // eslint-disable-next-line no-await-in-loop
     await db.runTransaction(async (tx) => {
       const lido = await tx.get(ref);
+      if (!lido.exists && !doMes.length && !(provadosPorMes[mes] || []).length) return;
       let segmentos = lerSegmentos(lido.exists ? lido.data() : null);
+      if (refazerAntesDe !== null) {
+        segmentos = segmentos.filter((s) => s.ate > refazerAntesDe).map((s) => ({ ...s, de: Math.max(s.de, refazerAntesDe) }));
+      }
       // Estado maior por ultimo nao importa: pintar respeita a prioridade.
       for (const p of doMes) segmentos = pintar(segmentos, p.de, p.ate, p.estado);
+      for (const p of provadosPorMes[mes] || []) segmentos = substituir(segmentos, p.de, p.ate, p.estado);
       tx.set(ref, {
         mes,
         segmentos: segmentos.map((s) => ({ estado: s.estado, de: quando(s.de), ate: quando(s.ate) })),
@@ -206,7 +236,7 @@ async function ultimaCarga({ db, lojaId }) {
 async function cargasDesde({ db, lojaId, desde, quando }) {
   const lidas = await db.collection('estabelecimentos').doc(lojaId).collection('IntegrationLogs')
     .where('receivedAt', '>=', quando(desde))
-    .select('receivedAt', 'startedAt', 'generatedAt')
+    .select('receivedAt', 'startedAt')
     .get();
   return lidas.docs.map((doc) => doc.data());
 }
@@ -228,17 +258,28 @@ async function registrarLinhaDaLoja({ db, lojaId, agora = Date.now(), quando }) 
   let comeco = emMs(controle?.comecouEm);
   let inicio = emMs(controle?.ultimaPassadaEm);
   let preenchido = null;
+  let refazerAntesDe = null;
+  let provados = [];
   if (!controle) {
     const doLogs = pinturasDosLogs(await cargasDesde({ db, lojaId, desde: agora - DIAS_DOS_LOGS * DIA, quando }), agora);
     comeco = doLogs.comeco ?? agora;
     inicio = agora;
     pinturas.push(...doLogs.pinturas);
-    preenchido = { cargas: doLogs.cargas, ate: quando(agora) };
+    preenchido = { cargas: doLogs.cargas, ate: quando(agora), versao: VERSAO_DO_PREENCHIMENTO };
+  } else if (controle.preenchidoPelosLogs && controle.preenchidoPelosLogs.versao !== VERSAO_DO_PREENCHIMENTO) {
+    // Loja preenchida com a versao 1: refaz so o que ficou antes do fim do preenchimento.
+    const ate = emMs(controle.preenchidoPelosLogs.ate) ?? inicio ?? agora;
+    const doLogs = pinturasDosLogs(await cargasDesde({ db, lojaId, desde: ate - DIAS_DOS_LOGS * DIA, quando }), ate);
+    comeco = doLogs.comeco ?? comeco ?? ate;
+    pinturas.push(...doLogs.pinturas);
+    refazerAntesDe = ate;
+    provados = trechosProvados(controle);
+    preenchido = { cargas: doLogs.cargas, ate: quando(ate), versao: VERSAO_DO_PREENCHIMENTO };
   }
   if (inicio === null || inicio > agora) inicio = agora;
   const passada = pinturasDaPassada({ agora, inicio, comeco, status, ultimaCargaEm: await ultimaCarga({ db, lojaId }) });
   pinturas.push(...passada.pinturas);
-  const meses = await gravarPinturas({ db, lojaId, pinturas, quando, agora });
+  const meses = await gravarPinturas({ db, lojaId, pinturas, quando, agora, refazerAntesDe, provados });
   await loja.collection(COLECAO).doc(CONTROLE).set({
     comecouEm: quando(comeco),
     ultimaPassadaEm: quando(agora),
@@ -255,8 +296,8 @@ module.exports = {
   LIMITE_DA_LEITURA_MS,
   LIMITE_DO_SINAL_MS,
   LIMITE_SEM_ARQUIVO_MS,
-  ESPERA_NA_PASTA_MS,
   ORIGEM,
+  VERSAO_DO_PREENCHIMENTO,
   emMs,
   limitesDoMes,
   mesDe,
@@ -265,4 +306,6 @@ module.exports = {
   pinturasDosLogs,
   porMes,
   registrarLinhaDaLoja,
+  substituir,
+  trechosProvados,
 };
