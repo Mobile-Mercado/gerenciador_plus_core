@@ -5,6 +5,10 @@ import {
   formatarCnpj, somenteDigitos, validarCnpj, validarNomeNoApp,
 } from '../../domain/cadastro/validacoes.js';
 import { quandoIso } from './PedidosDeLoja.js';
+import {
+  PASTA_DOS_PRODUTOS_FORA_DO_BANCO, casoDaExclusao, clienteDoPedido, pagamentoAprovadoPeloSafrapay, pastasDaLojaNoStorage,
+  pedidoDeTeste, produtoParaOBanco,
+} from '../../domain/loja/exclusaoDaLoja.js';
 
 // Estabelecimentos > abrir uma loja (Admin, rodada de 13/10/2026): contas da loja e se cada
 // uma entra no Gerenciador Plus, "Corrigir acesso", edicao com previa, ligar no app Mobile
@@ -18,6 +22,12 @@ export const OFFER_COLOR_PADRAO = '#F5F5F7';
 export const DISCOUNT_BADGE_COLOR_PADRAO = '#1F9D4E';
 const CAMPOS_EDITAVEIS = ['name', 'address', 'phone', 'cnpj'];
 const CAMPOS_ENDERECO = ['street', 'number', 'complement', 'neighborhood', 'city', 'uf', 'zipCode'];
+// Texto aprovado do bloco "Excluir loja" com algum pedido real (cola do Thay B57-20, item 1d).
+export const TEXTO_LOJA_COM_PEDIDOS = 'Esta loja tem pedidos: não se exclui. Dá para desligar no app.';
+// Copia da loja excluida guardada por 30 dias (cola B57-20, item 2d). Texto da falha aprovado na cola
+// do Thay B57-21, item 1; vale tambem para a guarda dos produtos fora do banco (item 6).
+const DIAS_DA_COPIA = 30;
+const TEXTO_COPIA_FALHOU = 'A cópia da loja não foi guardada, e nada foi apagado. Tente de novo.';
 
 function naoEncontrada() {
   return new AppError('Loja não encontrada.', { statusCode: 404, code: 'loja_nao_encontrada' });
@@ -31,12 +41,16 @@ function texto(valor, maximo = 120) {
 export class LojaNoAdmin {
   constructor({
     firestore, auth, accessRepository, imagens = null, serverTimestamp = () => FieldValue.serverTimestamp(),
+    bucket = null, agora = () => new Date(),
   }) {
     this.firestore = firestore;
     this.auth = auth;
     this.accessRepository = accessRepository;
     this.imagens = imagens;
     this.serverTimestamp = serverTimestamp;
+    // Storage das fotos da loja (cola B57-20, item 2b). Sem bucket, nenhuma foto e lida nem apagada.
+    this.bucket = bucket;
+    this.agora = agora;
   }
 
   async loja(lojaId) {
@@ -378,7 +392,42 @@ export class LojaNoAdmin {
     return { lojaId: loja.id, ativa: ativa === true, antes: loja.data()?.isActive !== false };
   }
 
-  // ===== Excluir: so loja sem pedidos e sem produtos =====
+  // ===== Excluir (cola do Thay B57-20): loja sem pedidos, ou so com pedidos de teste sem pagamento
+  // aprovado pelo SafraPay, sai de vez com os produtos. Com algum pedido real, so desligar no app. =====
+
+  // Pedidos da loja (companyReference), todos: cancelados e de teste contam. Le de 300 em 300 e, com
+  // pararNoReal, para no primeiro pedido real ou com pagamento aprovado, que ja decide o caso.
+  async pedidosDaLoja(loja, { pararNoReal = true } = {}) {
+    const consulta = this.firestore.collection('PurchaseRequests').where('companyReference', '==', loja.ref).orderBy('__name__');
+    const contasDeTeste = new Map();
+    const contaDeTeste = async (clienteId) => {
+      if (!clienteId) return false;
+      if (!contasDeTeste.has(clienteId)) {
+        const cliente = await this.firestore.collection('Users').doc(clienteId).get();
+        contasDeTeste.set(clienteId, cliente.exists && cliente.data()?.isTestAccount === true);
+      }
+      return contasDeTeste.get(clienteId);
+    };
+    const resultado = { deTeste: [], reais: 0, aprovados: 0, parouNoReal: false };
+    let ultimo = null;
+    for (;;) {
+      const pagina = await (ultimo ? consulta.startAfter(ultimo) : consulta).limit(300).get();
+      for (const documento of pagina.docs) {
+        const dados = documento.data() || {};
+        const teste = pedidoDeTeste(dados) || await contaDeTeste(clienteDoPedido(dados));
+        const aprovado = pagamentoAprovadoPeloSafrapay(dados);
+        if (aprovado) resultado.aprovados += 1;
+        if (teste) resultado.deTeste.push(documento.ref);
+        else resultado.reais += 1;
+        if (pararNoReal && (aprovado || !teste)) {
+          resultado.parouNoReal = true;
+          return resultado;
+        }
+      }
+      if (pagina.docs.length < 300) return resultado;
+      ultimo = pagina.docs.at(-1);
+    }
+  }
 
   async previaDaExclusao(lojaId) {
     const loja = await this.loja(lojaId);
@@ -392,29 +441,323 @@ export class LojaNoAdmin {
       documentos: Number((await colecao.count().get()).data()?.count) || 0,
     })));
     const totalProdutos = Number(produtos.data()?.count) || 0;
-    const totalPedidos = Number(pedidos.data()?.count) || 0;
+    const contados = Number(pedidos.data()?.count) || 0;
+    const lidos = contados > 0 ? await this.pedidosDaLoja(loja) : null;
+    // Contagem e leitura sao duas consultas: vale a que achou mais pedidos.
+    const totalPedidos = lidos && !lidos.parouNoReal ? Math.max(contados, lidos.deTeste.length + lidos.reais) : contados;
+    const caso = lidos?.parouNoReal ? 'com_pedidos' : casoDaExclusao({
+      pedidos: totalPedidos, deTeste: lidos ? lidos.deTeste.length : 0, aprovados: lidos ? lidos.aprovados : 0,
+    });
+    const sai = [{ colecao: '(documento da loja)', documentos: 1 }, ...contagens];
+    if (caso === 'so_teste') sai.push({ colecao: 'PurchaseRequests (pedidos de teste)', documentos: lidos.deTeste.length });
     return {
       lojaId: loja.id,
       nome: loja.data()?.name || loja.data()?.nomeEstabelecimento || loja.id,
       produtos: totalProdutos,
       pedidos: totalPedidos,
-      podeExcluir: totalProdutos === 0 && totalPedidos === 0,
-      sai: [{ colecao: '(documento da loja)', documentos: 1 }, ...contagens],
+      pedidosDeTeste: lidos?.parouNoReal ? null : (lidos?.deTeste.length || 0),
+      caso,
+      podeExcluir: caso !== 'com_pedidos',
+      sai,
     };
   }
 
-  async excluir(lojaId, confirmacaoNome) {
+  async excluir(lojaId, confirmacaoNome, ator = {}) {
     const previa = await this.previaDaExclusao(lojaId);
     if (!previa.podeExcluir) {
-      throw new AppError('Loja com pedidos ou produtos não se exclui: desative.', { statusCode: 409, code: 'loja_com_pedidos_ou_produtos' });
+      throw new AppError(TEXTO_LOJA_COM_PEDIDOS, { statusCode: 409, code: 'loja_com_pedidos' });
     }
     if (String(confirmacaoNome || '').trim() !== String(previa.nome).trim()) {
       throw new AppError('Digite o nome da loja exatamente como aparece para confirmar.', { statusCode: 400, code: 'loja_confirmacao_nome' });
     }
     const loja = await this.loja(lojaId);
-    const documento = loja.data();
+    // De novo, agora lendo todos os pedidos (2a), mesmo com a contagem em 0 (pedido que acabou de
+    // chegar): os de teste saem junto no caso 1b.
+    const pedidos = await this.pedidosDaLoja(loja, { pararNoReal: false });
+    if (pedidos.reais > 0 || pedidos.aprovados > 0) {
+      throw new AppError(TEXTO_LOJA_COM_PEDIDOS, { statusCode: 409, code: 'loja_com_pedidos' });
+    }
+
+    // So leitura ate a copia: tudo abaixo da loja, os pedidos de teste dela, as fotos e as contas.
+    const documentos = await this.documentosAbaixo(loja.ref);
+    for (const pedido of pedidos.deTeste) documentos.push(...await this.documentosAbaixo(pedido));
+    const fotos = await this.fotosDaLoja(loja.id);
+    const plano = await this.contasDaExclusao(loja);
+    const ligacoes = await this.ligacoesDaLoja(loja);
+
+    // 2d: a copia completa fica guardada antes de apagar; se ela falha, nada e apagado.
+    const copia = await this.guardarCopia({
+      loja, previa, documentos, fotos, ator,
+    });
+    // B57-21, item 6: depois da copia e antes de apagar, os produtos fora do banco; se falha, nada e
+    // apagado.
+    let produtosForaDoBanco;
+    try {
+      produtosForaDoBanco = await this.guardarProdutosForaDoBanco({ loja, nome: previa.nome, documentos, copiaId: copia.id });
+    } catch (error) {
+      await copia.set({ situacao: 'falhou' }, { merge: true }).catch(() => {});
+      throw new AppError(TEXTO_COPIA_FALHOU, { statusCode: 503, code: 'loja_copia_falhou', cause: error });
+    }
+
+    for (const pedido of pedidos.deTeste) await this.firestore.recursiveDelete(pedido);
     await this.firestore.recursiveDelete(loja.ref);
-    return { ...previa, excluida: true, documento };
+    const fotosComFalha = [];
+    for (const foto of fotos) {
+      try {
+        await foto.arquivo.delete();
+      } catch (error) {
+        fotosComFalha.push(foto.caminho);
+      }
+    }
+    const contas = await this.aplicarContas(loja, plano);
+    const ligacoesApagadas = await this.apagarLigacoes(ligacoes);
+    const sai = this.oQueSai(loja, documentos, fotos);
+    await copia.update({
+      situacao: 'excluida', excluidaEm: this.agora(), sai, contas, fotosComFalha, ligacoes: ligacoesApagadas, produtosForaDoBanco,
+    });
+    return {
+      ...previa, excluida: true, documento: loja.data(), copiaId: copia.id, sai, fotos: fotos.length, fotosComFalha, contas, ligacoes: ligacoesApagadas, produtosForaDoBanco,
+    };
+  }
+
+  // Cola do Thay B57-21, item 6: os produtos da loja (Products, primeiro nivel) com codigo de barras
+  // valido e nome que nao estao no banco principal (produtosMobile, campo codbar) ficam em
+  // produtosForaDoBanco/{loja}_{codigo}, com nome, codigo, marca, unidade, categoria, subcategoria, a
+  // foto copiada para produtosForaDoBanco/{loja}/{codigo}/ no Storage e a loja de origem. Preco e
+  // estoque nao vao. Foto que nao esta no Storage: o produto vai sem foto. Outra falha: a guarda para.
+  async guardarProdutosForaDoBanco({
+    loja, nome, documentos, copiaId,
+  }) {
+    const prefixo = `${loja.ref.path}/Products/`;
+    const porCodigo = new Map();
+    documentos.forEach(({ caminho, dados }) => {
+      if (!caminho.startsWith(prefixo) || caminho.slice(prefixo.length).includes('/')) return;
+      const produto = produtoParaOBanco(dados);
+      if (produto && !porCodigo.has(produto.codigo)) porCodigo.set(produto.codigo, produto);
+    });
+    const candidatos = [...porCodigo.values()];
+    const foraDoBanco = [];
+    for (let inicio = 0; inicio < candidatos.length; inicio += 20) {
+      const pagina = candidatos.slice(inicio, inicio + 20);
+      const noBanco = await Promise.all(pagina.map(async (produto) => !(await this.firestore.collection('produtosMobile').where('codbar', '==', produto.codigo).limit(1).get()).empty));
+      pagina.forEach((produto, indice) => { if (!noBanco[indice]) foraDoBanco.push(produto); });
+    }
+    const agora = this.agora();
+    const itens = [];
+    for (const { fotoDeOrigem, ...produto } of foraDoBanco) {
+      let foto = null;
+      if (fotoDeOrigem && this.bucket) {
+        const destino = `${PASTA_DOS_PRODUTOS_FORA_DO_BANCO}/${loja.id}/${produto.codigo}/${fotoDeOrigem.split('/').pop()}`;
+        try {
+          await this.bucket.file(fotoDeOrigem).copy(destino);
+          foto = { caminho: destino, origem: fotoDeOrigem };
+        } catch (error) {
+          if (error?.code !== 404) throw error;
+        }
+      }
+      itens.push({
+        ref: this.firestore.collection(PASTA_DOS_PRODUTOS_FORA_DO_BANCO).doc(`${loja.id}_${produto.codigo}`),
+        dados: {
+          ...produto, foto, lojaDeOrigem: { id: loja.id, nome }, copiaId, guardadoEm: agora,
+        },
+      });
+    }
+    for (let inicio = 0; inicio < itens.length; inicio += 100) {
+      const lote = this.firestore.batch();
+      itens.slice(inicio, inicio + 100).forEach(({ ref, dados }) => lote.set(ref, dados));
+      await lote.commit();
+    }
+    return itens.length;
+  }
+
+  // Cola do Thay B57-21, item 3: o que liga uma conta a esta loja fora dela, para apagar depois da
+  // exclusao (a claim adminOf sai em aplicarContas). So leitura aqui.
+  //   - Users com id = esta loja (o dono do cadastro antigo, e quem mais tiver o id dela): o id passa
+  //     a ser a outra loja que aponta para esse Users (userReference), se houver; senao, o id do
+  //     proprio documento, como o cadastro pelo servidor grava a conta sem loja (Users/{uid}.id = uid).
+  //   - pedidosDeLoja aprovado com lojaId = esta loja: o lojaId fica null.
+  async ligacoesDaLoja(loja) {
+    const usuarios = new Map();
+    const referencia = loja.data()?.userReference;
+    if (referencia && typeof referencia.get === 'function') {
+      const dono = await referencia.get();
+      if (dono.exists && dono.data()?.id === loja.id) usuarios.set(dono.ref.path, dono);
+    }
+    (await this.firestore.collection('Users').where('id', '==', loja.id).get()).docs
+      .forEach((usuario) => usuarios.set(usuario.ref.path, usuario));
+    const planoDosUsuarios = [];
+    for (const usuario of usuarios.values()) {
+      const outras = await this.firestore.collection('estabelecimentos').where('userReference', '==', usuario.ref).limit(2).get();
+      const outra = outras.docs.find((documento) => documento.id !== loja.id);
+      planoDosUsuarios.push({ ref: usuario.ref, antes: loja.id, depois: outra ? outra.id : usuario.id });
+    }
+    const pedidosDeLoja = (await this.firestore.collection('pedidosDeLoja').where('lojaId', '==', loja.id).get()).docs.map((pedido) => pedido.ref);
+    return { usuarios: planoDosUsuarios, pedidosDeLoja };
+  }
+
+  async apagarLigacoes({ usuarios, pedidosDeLoja }) {
+    const resultado = { usuarios: [], pedidosDeLoja: [], falhas: [] };
+    for (const { ref, antes, depois } of usuarios) {
+      try {
+        await ref.update({ id: depois });
+        resultado.usuarios.push({ caminho: ref.path, antes, depois });
+      } catch (error) {
+        resultado.falhas.push({ caminho: ref.path, erro: String(error?.message || error) });
+      }
+    }
+    for (const ref of pedidosDeLoja) {
+      try {
+        await ref.update({ lojaId: null, updatedAt: this.serverTimestamp() });
+        resultado.pedidosDeLoja.push(ref.path);
+      } catch (error) {
+        resultado.falhas.push({ caminho: ref.path, erro: String(error?.message || error) });
+      }
+    }
+    return resultado;
+  }
+
+  // Todos os documentos de ref para baixo (o proprio, se existe, e todas as subcolecoes, em qualquer
+  // nivel), com os dados como estao: { caminho, dados }.
+  async documentosAbaixo(ref) {
+    const encontrados = [];
+    const visitarColecao = async (colecao) => {
+      const [snapshot, refs] = await Promise.all([colecao.get(), colecao.listDocuments()]);
+      snapshot.docs.forEach((documento) => encontrados.push({ caminho: documento.ref.path, dados: documento.data() }));
+      for (let inicio = 0; inicio < refs.length; inicio += 50) {
+        await Promise.all(refs.slice(inicio, inicio + 50).map(async (filho) => {
+          for (const subcolecao of await filho.listCollections()) await visitarColecao(subcolecao);
+        }));
+      }
+    };
+    const [raiz, colecoes] = await Promise.all([ref.get(), ref.listCollections()]);
+    if (raiz.exists) encontrados.push({ caminho: ref.path, dados: raiz.data() });
+    for (const colecao of colecoes) await visitarColecao(colecao);
+    return encontrados;
+  }
+
+  // Fotos das pastas da loja no Storage (pastasDaLojaNoStorage), com o arquivo para apagar depois.
+  async fotosDaLoja(lojaId) {
+    if (!this.bucket) return [];
+    const fotos = [];
+    for (const prefixo of pastasDaLojaNoStorage(lojaId)) {
+      const [arquivos] = await this.bucket.getFiles({ prefix: prefixo });
+      arquivos.filter((arquivo) => String(arquivo.name || '').startsWith(prefixo)).forEach((arquivo) => fotos.push({
+        caminho: arquivo.name,
+        tamanho: Number(arquivo.metadata?.size) || 0,
+        contentType: arquivo.metadata?.contentType || null,
+        arquivo,
+      }));
+    }
+    return fotos;
+  }
+
+  // 2c: o dono (a conta do Users do userReference) so perde a claim desta loja, e nao e desligado: pode
+  // ser dono de outra. Os funcionarios (AdminUsers) sao desligados, menos a conta que e de outra loja
+  // (claim adminOf de outra loja ou dona de outra loja) e o admin da plataforma (usersAdmin).
+  async contasDaExclusao(loja) {
+    const referencia = loja.data()?.userReference;
+    let uidDono = null;
+    if (referencia && typeof referencia.get === 'function') {
+      const usuario = await referencia.get();
+      uidDono = usuario.exists ? usuario.data()?.userAuthId || null : null;
+    }
+    const plano = uidDono ? [{ uid: uidDono, papel: 'dono', desligar: false }] : [];
+    const funcionarios = await loja.ref.collection('AdminUsers').get();
+    for (const documento of funcionarios.docs) {
+      if (documento.id === uidDono) continue;
+      plano.push({ uid: documento.id, papel: 'funcionario', desligar: await this.desligaFuncionario(loja, documento.id) });
+    }
+    return plano;
+  }
+
+  async desligaFuncionario(loja, uid) {
+    const registro = await this.registroOuNada(uid);
+    if (!registro) return false;
+    const adminOf = registro.customClaims?.adminOf;
+    if (adminOf && adminOf !== loja.id) return false;
+    if ((await this.firestore.collection('usersAdmin').doc(uid).get()).exists) return false;
+    const conta = this.accessRepository ? await this.accessRepository.findAccountByUid(uid) : null;
+    return !(conta?.hasEstablishment === true && conta.establishmentId !== loja.id);
+  }
+
+  async aplicarContas(loja, plano) {
+    const resultado = [];
+    for (const { uid, papel, desligar } of plano) {
+      try {
+        const registro = await this.registroOuNada(uid);
+        if (!registro) {
+          resultado.push({ uid, papel, desligada: false, claimTirada: false, semConta: true });
+          continue;
+        }
+        const claims = { ...(registro.customClaims || {}) };
+        const claimTirada = claims.adminOf === loja.id;
+        if (claimTirada) {
+          delete claims.adminOf;
+          delete claims.groupId;
+          await this.auth.setCustomUserClaims(uid, claims);
+        }
+        if (desligar) await this.auth.updateUser(uid, { disabled: true });
+        resultado.push({ uid, papel, desligada: desligar, claimTirada });
+      } catch (error) {
+        resultado.push({ uid, papel, desligada: false, claimTirada: false, erro: String(error?.message || error) });
+      }
+    }
+    return resultado;
+  }
+
+  // Copia em lojasExcluidas/{copia}: o resumo e, nas subcolecoes documentosDaLoja e fotosDaLoja, cada
+  // documento como estava e a lista das fotos. expiraEm (30 dias) em todos, para a politica de TTL.
+  async guardarCopia({
+    loja, previa, documentos, fotos, ator = {},
+  }) {
+    const agora = this.agora();
+    const expiraEm = new Date(agora.getTime() + DIAS_DA_COPIA * 24 * 60 * 60 * 1000);
+    const copia = this.firestore.collection('lojasExcluidas').doc();
+    try {
+      await copia.set({
+        lojaId: loja.id,
+        nome: previa.nome,
+        caso: previa.caso,
+        situacao: 'copiando',
+        excluidaPor: { uid: ator?.uid || null, email: ator?.email || null },
+        copiadaEm: agora,
+        expiraEm,
+        documentos: documentos.length,
+        fotos: fotos.length,
+      });
+      const itens = [
+        ...documentos.map(({ caminho, dados }, ordem) => ['documentosDaLoja', { ordem, caminho, dados, expiraEm }]),
+        ...fotos.map(({ caminho, tamanho, contentType }, ordem) => ['fotosDaLoja', {
+          ordem, caminho, tamanho, contentType, expiraEm,
+        }]),
+      ];
+      for (let inicio = 0; inicio < itens.length; inicio += 100) {
+        const lote = this.firestore.batch();
+        itens.slice(inicio, inicio + 100).forEach(([colecao, dados]) => lote.set(copia.collection(colecao).doc(), dados));
+        await lote.commit();
+      }
+      await copia.update({ situacao: 'copiada' });
+    } catch (error) {
+      await copia.set({ situacao: 'falhou' }, { merge: true }).catch(() => {});
+      throw new AppError(TEXTO_COPIA_FALHOU, { statusCode: 503, code: 'loja_copia_falhou', cause: error });
+    }
+    return copia;
+  }
+
+  // O que saiu, por colecao (Products, Products/Historico...), mais os pedidos de teste e as fotos.
+  oQueSai(loja, documentos, fotos) {
+    const contagem = new Map();
+    documentos.forEach(({ caminho }) => {
+      let chave = 'PurchaseRequests (pedidos de teste)';
+      if (caminho === loja.ref.path) chave = '(documento da loja)';
+      else if (caminho.startsWith(`${loja.ref.path}/`)) {
+        chave = caminho.slice(loja.ref.path.length + 1).split('/').filter((_, indice) => indice % 2 === 0).join('/');
+      }
+      contagem.set(chave, (contagem.get(chave) || 0) + 1);
+    });
+    const sai = [...contagem.entries()].map(([colecao, quantos]) => ({ colecao, documentos: quantos }));
+    sai.push({ colecao: 'Fotos no Storage', documentos: fotos.length });
+    return sai;
   }
 
   // ===== Aparencia (so campos que o app ja le, mais offerColor e discountBadgeColor) =====

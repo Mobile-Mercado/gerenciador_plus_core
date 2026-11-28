@@ -170,8 +170,11 @@ test('editar com previa, ligar no app e excluir so loja vazia com o nome', async
   assert.equal((await admin.ativarNoApp('loja-1', false)).ativa, false);
   assert.equal(banco.dados('estabelecimentos/loja-1').isActive, false);
 
+  // Cola B57-20, item 1a: loja com produtos e sem pedidos agora sai de vez; com pedido, nao.
+  assert.equal((await admin.previaDaExclusao('loja-2')).podeExcluir, true);
+  banco.docs.set('PurchaseRequests/pedido-1', { companyReference: banco.doc('estabelecimentos/loja-2') });
   assert.equal((await admin.previaDaExclusao('loja-2')).podeExcluir, false);
-  await assert.rejects(admin.excluir('loja-2', 'Loja Dois'), (erro) => erro.code === 'loja_com_pedidos_ou_produtos');
+  await assert.rejects(admin.excluir('loja-2', 'Loja Dois'), (erro) => erro.code === 'loja_com_pedidos');
   await assert.rejects(admin.excluir('loja-3', 'Outro nome'), (erro) => erro.code === 'loja_confirmacao_nome');
   const excluida = await admin.excluir('loja-3', 'Loja Tres');
   assert.equal(excluida.excluida, true);

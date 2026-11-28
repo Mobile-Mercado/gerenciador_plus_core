@@ -174,6 +174,8 @@ const app = createApp({
   pedidosDeLoja: new PedidosDeLoja({ firestore, auth: firebaseAuth, jornada: jornadaDoCadastro }),
   lojaNoAdmin: new LojaNoAdmin({
     firestore, auth: firebaseAuth, accessRepository, imagens: imagensDaLoja,
+    // Fotos da loja excluida (cola B57-20, item 2b): o mesmo bucket das imagens da loja.
+    bucket: getStorageBucket(env.STORAGE_BUCKET),
   }),
   franquias: new Franquias({ firestore }),
   administradores: new AdministradoresDaPlataforma({ firestore, auth: firebaseAuth }),

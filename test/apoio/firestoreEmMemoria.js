@@ -202,6 +202,15 @@ class CollectionRef extends Query {
     await ref.set(dados);
     return ref;
   }
+
+  // Documentos da colecao, inclusive o que nao tem dados mas tem subcolecao (como o Firestore).
+  async listDocuments() {
+    const ids = new Set();
+    [...this.banco.docs.keys()].forEach((caminho) => {
+      if (caminho.startsWith(`${this.caminho}/`)) ids.add(caminho.slice(this.caminho.length + 1).split('/')[0]);
+    });
+    return [...ids].sort().map((id) => this.doc(id));
+  }
 }
 
 class DocRef {
@@ -217,6 +226,16 @@ class DocRef {
 
   collection(nome) {
     return new CollectionRef(this.banco, `${this.path}/${nome}`);
+  }
+
+  // Subcolecoes do documento (as que tem algum documento abaixo), para a copia da loja excluida
+  // (cola B57-20).
+  async listCollections() {
+    const nomes = new Set();
+    [...this.banco.docs.keys()].forEach((caminho) => {
+      if (caminho.startsWith(`${this.path}/`)) nomes.add(caminho.slice(this.path.length + 1).split('/')[0]);
+    });
+    return [...nomes].sort().map((nome) => this.collection(nome));
   }
 
   async get() {
