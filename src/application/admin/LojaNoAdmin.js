@@ -470,8 +470,9 @@ export class LojaNoAdmin {
       throw new AppError('Digite o nome da loja exatamente como aparece para confirmar.', { statusCode: 400, code: 'loja_confirmacao_nome' });
     }
     const loja = await this.loja(lojaId);
-    // De novo, agora lendo todos os pedidos (2a): os de teste saem junto no caso 1b.
-    const pedidos = previa.pedidos > 0 ? await this.pedidosDaLoja(loja, { pararNoReal: false }) : { deTeste: [], reais: 0, aprovados: 0 };
+    // De novo, agora lendo todos os pedidos (2a), mesmo com a contagem em 0 (pedido que acabou de
+    // chegar): os de teste saem junto no caso 1b.
+    const pedidos = await this.pedidosDaLoja(loja, { pararNoReal: false });
     if (pedidos.reais > 0 || pedidos.aprovados > 0) {
       throw new AppError(TEXTO_LOJA_COM_PEDIDOS, { statusCode: 409, code: 'loja_com_pedidos' });
     }

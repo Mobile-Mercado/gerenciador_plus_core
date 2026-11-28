@@ -102,3 +102,14 @@ test('B57-20 2a: pedido de outra loja nao conta', async () => {
   assert.equal(previa.caso, 'sem_pedidos');
   assert.equal(previa.pedidos, 0);
 });
+
+test('B57-20 2a: pedido real que chega entre a previa (0 pedidos) e a exclusao tambem faz o Core recusar', async () => {
+  const b = banco();
+  const lojas = admin(b);
+  const previaSemPedidos = await lojas.previaDaExclusao('loja-1');
+  pedido(b, 'chegou-agora', 'loja-1');
+  lojas.previaDaExclusao = async () => previaSemPedidos;
+  await assert.rejects(lojas.excluir('loja-1', 'Mercearia Um'), (erro) => erro.code === 'loja_com_pedidos');
+  assert.ok(b.dados('estabelecimentos/loja-1/Products/p1'));
+  assert.ok(b.dados('PurchaseRequests/chegou-agora'));
+});
