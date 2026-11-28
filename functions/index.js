@@ -85,6 +85,7 @@ const { avisarPedidoDeCupomUmaVez } = require('./avisoDeCupom');
 const { avisarComputadorRecusadoUmaVez } = require('./integradorRecusado');
 const { ORIGEM: ORIGEM_DA_PROMOCAO_VENCIDA, removerPromocoesVencidasDaLoja } = require('./promocaoVencida');
 const { ORIGEM: ORIGEM_DAS_SESSOES_WEB, limparSessoesSemUsoDaLoja } = require('./sessoesWeb');
+const { ORIGEM: ORIGEM_DA_LINHA, registrarLinhaDaLoja } = require('./linhaDoIntegrador');
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -1562,6 +1563,47 @@ exports.limparSessoesWebSemUso = onSchedule(
       return result;
     } catch (error) {
       console.error(`[${ORIGEM_DAS_SESSOES_WEB}] Falha na passada`, { error: error.message });
+      return null;
+    }
+  },
+);
+// Cola 102, itens 4 a 6: linha do tempo do mes do integrador (linhaDoIntegrador.js). A cada 5 min, em
+// cada loja com sinal de vida, guarda o inicio e o fim de cada estado (normal, sem arquivo do Linear,
+// integrador parado) em estabelecimentos/{loja}/LinhaDoIntegrador/{aaaa-mm}. Funcao propria, fora da
+// importacao: so le IntegrationStatus/current e IntegrationLogs; se falhar, so a barra fica sem o trecho.
+exports.registrarLinhaDoIntegrador = onSchedule(
+  {
+    schedule: '*/5 * * * *',
+    timeZone: 'America/Sao_Paulo',
+    region: 'us-central1',
+    memory: '256MiB',
+    timeoutSeconds: 240,
+    retryCount: 0,
+  },
+  async () => {
+    try {
+      const agora = Date.now();
+      const quando = (ms) => admin.firestore.Timestamp.fromMillis(ms);
+      const sinais = await db.collectionGroup('IntegrationStatus').select().get();
+      const lojas = [...new Set(sinais.docs
+        .filter((doc) => doc.id === 'current' && doc.ref.parent.parent)
+        .map((doc) => doc.ref.parent.parent.id))];
+      const resumo = { lojas: lojas.length, gravadas: 0, puladas: 0, falhas: 0 };
+      for (const lojaId of lojas) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const feito = await registrarLinhaDaLoja({ db, lojaId, agora, quando });
+          if (feito.pulada) resumo.puladas += 1;
+          else resumo.gravadas += 1;
+        } catch (error) {
+          resumo.falhas += 1;
+          console.error(`[${ORIGEM_DA_LINHA}] Falha na loja`, { establishmentId: lojaId, error: error.message });
+        }
+      }
+      if (resumo.falhas) console.warn(`[${ORIGEM_DA_LINHA}] Passada com falhas`, resumo);
+      return resumo;
+    } catch (error) {
+      console.error(`[${ORIGEM_DA_LINHA}] Falha na passada`, { error: error.message });
       return null;
     }
   },

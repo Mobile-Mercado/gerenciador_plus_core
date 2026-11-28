@@ -50,12 +50,40 @@ function codigoDoItem(item) {
   return codigo === null || codigo === undefined || codigo === '' ? null : String(codigo);
 }
 
-export function contarAlterados(itens) {
-  const produtos = new Set();
-  for (const item of itens) {
-    if (!itemMudouOProduto(item)) continue;
-    const codigo = codigoDoItem(item);
-    if (codigo) produtos.add(codigo);
+// Cola 102, item 2: o que mudou no produto, para a divisao "preco · estoque · situacao" da faixa.
+// Produto novo conta em situacao (entrou no app). Um produto pode estar em mais de uma parte; o total
+// conta cada produto uma vez.
+export function partesDoItem(item) {
+  if (!itemMudouOProduto(item)) return [];
+  if (item.action === 'created') return ['situacao'];
+  const partes = [];
+  if (trocou(item.priceFrom, item.priceTo) || item.promotionAction === 'applied' || item.promotionAction === 'removed') {
+    partes.push('preco');
   }
-  return produtos.size;
+  if (trocou(item.stockFrom, item.stockTo)) partes.push('estoque');
+  if (trocou(item.activeFrom, item.activeTo) || trocou(item.trashedFrom, item.trashedTo)) partes.push('situacao');
+  return partes;
+}
+
+// { total, preco, estoque, situacao }: produtos distintos (codigo de barras) do dia.
+export function contarPartes(itens) {
+  const conjuntos = { total: new Set(), preco: new Set(), estoque: new Set(), situacao: new Set() };
+  for (const item of itens) {
+    const partes = partesDoItem(item);
+    if (!partes.length) continue;
+    const codigo = codigoDoItem(item);
+    if (!codigo) continue;
+    conjuntos.total.add(codigo);
+    partes.forEach((parte) => conjuntos[parte].add(codigo));
+  }
+  return {
+    total: conjuntos.total.size,
+    preco: conjuntos.preco.size,
+    estoque: conjuntos.estoque.size,
+    situacao: conjuntos.situacao.size,
+  };
+}
+
+export function contarAlterados(itens) {
+  return contarPartes(itens).total;
 }

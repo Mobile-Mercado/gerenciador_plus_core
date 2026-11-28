@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
 import { AlteradosHoje } from '../src/application/integrador/AlteradosHoje.js';
-import { contarAlterados, diaEmSaoPaulo, inicioDoDiaEmSaoPaulo, itemMudouOProduto } from '../src/domain/integrador/alteradosHoje.js';
+import { contarAlterados, contarPartes, diaEmSaoPaulo, inicioDoDiaEmSaoPaulo, itemMudouOProduto, partesDoItem } from '../src/domain/integrador/alteradosHoje.js';
 import { FirestoreAlteradosHojeRepository } from '../src/infra/firebase/FirestoreAlteradosHojeRepository.js';
 import { createIntegradorRoutes } from '../src/http/routes/integradorRoutes.js';
 import { createPermissionGuard } from '../src/http/middlewares/requirePermission.js';
@@ -69,7 +69,7 @@ test('Cola 100: cada produto conta uma vez; motivo, pesavel, promocao mantida e 
 
 test('Cola 100: so os itens de hoje da loja, em paginas, e o resultado guardado por 60 s', async () => {
   const { banco, alteradosHoje, mudarHora } = montar({ pagina: 3 });
-  assert.deepEqual(await alteradosHoje.contar({ lojaId: 'loja-1' }), { dia: '2026-11-28', alterados: 6 });
+  assert.deepEqual(await alteradosHoje.contar({ lojaId: 'loja-1' }), { dia: '2026-11-28', alterados: 6, preco: 3, estoque: 1, situacao: 3 });
   const leituras = banco.leituras;
   assert.ok(leituras >= 5, 'leu em paginas de 3');
   await alteradosHoje.contar({ lojaId: 'loja-1' });
@@ -77,7 +77,7 @@ test('Cola 100: so os itens de hoje da loja, em paginas, e o resultado guardado 
   mudarHora(new Date(AGORA.getTime() + 61_000));
   await alteradosHoje.contar({ lojaId: 'loja-1' });
   assert.ok(banco.leituras > leituras, 'depois de 60 s rele');
-  assert.deepEqual(await alteradosHoje.contar({ lojaId: 'loja-2' }), { dia: '2026-11-28', alterados: 1 });
+  assert.deepEqual(await alteradosHoje.contar({ lojaId: 'loja-2' }), { dia: '2026-11-28', alterados: 1, preco: 0, estoque: 0, situacao: 1 });
 });
 
 test('Cola 100: GET /api/integrador/alterados-hoje pela conta, com a permissao de ver logs', async () => {
@@ -100,7 +100,7 @@ test('Cola 100: GET /api/integrador/alterados-hoje pela conta, com a permissao d
     return { status: r.status, corpo: await r.json() };
   };
   try {
-    assert.deepEqual(await chamar('uid-dono'), { status: 200, corpo: { data: { dia: '2026-11-28', alterados: 6 } } });
+    assert.deepEqual(await chamar('uid-dono'), { status: 200, corpo: { data: { dia: '2026-11-28', alterados: 6, preco: 3, estoque: 1, situacao: 3 } } });
     assert.equal((await chamar('uid-logs')).status, 200);
     assert.equal((await chamar('uid-func')).status, 403);
   } finally {
@@ -118,4 +118,18 @@ test('Cola 100: a rota esta ligada no app com login, sessao e loja alvo do Admin
   assert.ok(trecho.includes('lojaAlvoDoAdmin'));
   const servidor = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
   assert.match(servidor, /alteradosHoje: new AlteradosHoje\(\{ repositorio: new FirestoreAlteradosHojeRepository\(\{ firestore \}\) \}\)/);
+});
+
+// Cola 102, item 2: divisao do "Alterados hoje" em preco, estoque e situacao, produtos distintos.
+test('Cola 102: divisao em preco, estoque e situacao, cada produto uma vez em cada parte', () => {
+  assert.deepEqual(partesDoItem({ action: 'updated', priceFrom: 1, priceTo: 2, stockFrom: 3, stockTo: 4 }), ['preco', 'estoque']);
+  assert.deepEqual(partesDoItem({ action: 'updated', promotionAction: 'applied' }), ['preco']);
+  assert.deepEqual(partesDoItem({ action: 'updated', activeFrom: true, activeTo: false }), ['situacao']);
+  assert.deepEqual(partesDoItem({ action: 'created' }), ['situacao']);
+  assert.deepEqual(partesDoItem({ action: 'updated', stockFrom: 2, stockTo: 2 }), []);
+  // Hoje da loja-1 (sem ontem e sem a loja-2): 789001 em preco e estoque (tres arquivos, conta uma vez).
+  const deHoje = Object.entries(itensDeExemplo())
+    .filter(([caminho, item]) => caminho.startsWith(ITENS) && item.at >= em('2026-11-28T03:00:00Z'))
+    .map(([, item]) => item);
+  assert.deepEqual(contarPartes(deHoje), { total: 6, preco: 3, estoque: 1, situacao: 3 });
 });

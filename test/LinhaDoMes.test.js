@@ -1,0 +1,86 @@
+// Cola 102, item 4: rota da linha do tempo do mes do integrador (GET /api/integrador/mes). So le o que a
+// funcao registrarLinhaDoIntegrador gravou; a colecao nao passa pelo BFF. Dados de exemplo.
+// Falham com o codigo de antes: a rota, o caso de uso e o bloqueio da colecao nao existiam.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import express from 'express';
+import { LinhaDoMes } from '../src/application/integrador/LinhaDoMes.js';
+import { FirestoreLinhaDoMesRepository } from '../src/infra/firebase/FirestoreLinhaDoMesRepository.js';
+import { createIntegradorRoutes } from '../src/http/routes/integradorRoutes.js';
+import { createPermissionGuard } from '../src/http/middlewares/requirePermission.js';
+import { errorHandler } from '../src/http/middlewares/errorHandler.js';
+import { ManagerDataAccessPolicy } from '../src/infra/firebase/ManagerDataAccessPolicy.js';
+import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
+
+const AGORA = new Date('2026-11-28T15:00:00Z');
+const L = 'estabelecimentos/loja-1/LinhaDoIntegrador';
+const d = (iso) => new Date(iso);
+
+function montar() {
+  const banco = new FirestoreEmMemoria({
+    [`${L}/2026-11`]: {
+      mes: '2026-11',
+      segmentos: [
+        { estado: 'normal', de: d('2026-11-14T10:00:00Z'), ate: d('2026-11-16T16:30:00Z') },
+        { estado: 'parado', de: d('2026-11-16T16:30:00Z'), ate: d('2026-11-18T14:00:00Z') },
+        { estado: 'estranho', de: d('2026-11-18T14:00:00Z'), ate: d('2026-11-18T15:00:00Z') },
+        { estado: 'sem_arquivo', de: d('2026-11-21T23:36:00Z'), ate: d('2026-11-28T14:26:00Z') },
+      ],
+    },
+    [`${L}/controle`]: { ultimaPassadaEm: d('2026-11-28T14:55:00Z') },
+  });
+  return new LinhaDoMes({ repositorio: new FirestoreLinhaDoMesRepository({ firestore: banco }), clock: () => AGORA });
+}
+
+test('Cola 102: le os trechos do mes (padrao: mes atual de Sao Paulo) e ignora estado desconhecido', async () => {
+  const linha = montar();
+  const mes = await linha.ler({ lojaId: 'loja-1' });
+  assert.equal(mes.mes, '2026-11');
+  assert.equal(mes.agora, AGORA.toISOString());
+  assert.deepEqual(mes.segmentos.map((s) => s.estado), ['normal', 'parado', 'sem_arquivo']);
+  assert.equal(mes.segmentos[1].de, '2026-11-16T16:30:00.000Z');
+  assert.deepEqual(await linha.ler({ lojaId: 'loja-1', mes: '2026-10' }), { mes: '2026-10', agora: AGORA.toISOString(), segmentos: [] });
+  await assert.rejects(linha.ler({ lojaId: 'loja-1', mes: '2026-13' }), /Mês inválido/);
+});
+
+test('Cola 102: GET /api/integrador/mes pela conta, com a permissao de ver logs', async () => {
+  const linhaDoMes = montar();
+  const contas = {
+    'uid-dono': { hasEstablishment: true, establishmentId: 'loja-1', permissions: { isAdmin: true, keys: [] } },
+    'uid-func': { hasEstablishment: true, establishmentId: 'loja-1', permissions: { isAdmin: false, keys: ['requests.view'] } },
+  };
+  const { requirePermission, accountForRequest } = createPermissionGuard({
+    accessRepository: { findAccountByClaims: async ({ uid }) => contas[uid] || { hasEstablishment: false } },
+  });
+  const app = express();
+  app.use((request, _response, next) => { request.auth = { uid: request.headers['x-uid'], exp: 9999999999 }; next(); });
+  app.use('/api/integrador', createIntegradorRoutes({ alteradosHoje: { contar: async () => ({}) }, linhaDoMes, requirePermission, accountForRequest }));
+  app.use(errorHandler);
+  const servidor = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+  const chamar = async (caminho, uid = 'uid-dono') => {
+    const r = await fetch(`http://127.0.0.1:${servidor.address().port}/api/integrador${caminho}`, { headers: { 'x-uid': uid } });
+    return { status: r.status, corpo: await r.json() };
+  };
+  try {
+    const ok = await chamar('/mes?mes=2026-11');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.corpo.data.segmentos.length, 3);
+    assert.equal((await chamar('/mes')).corpo.data.mes, '2026-11');
+    assert.equal((await chamar('/mes?mes=novembro')).status, 400);
+    assert.equal((await chamar('/mes', 'uid-func')).status, 403);
+  } finally {
+    servidor.closeAllConnections();
+    servidor.close();
+  }
+});
+
+test('Cola 102: o BFF nao le nem grava LinhaDoIntegrador', async () => {
+  const policy = new ManagerDataAccessPolicy({ firestore: new FirestoreEmMemoria({}) });
+  const actor = { uid: 'uid-dono', establishmentId: 'loja-1', hasEstablishment: true };
+  const negado = (erro) => erro.statusCode === 403;
+  await assert.rejects(policy.assertRead({ actor, target: { kind: 'collection', path: 'estabelecimentos/loja-1/LinhaDoIntegrador' } }), negado);
+  await assert.rejects(policy.assertRead({ actor, target: { kind: 'document', path: 'estabelecimentos/loja-1/LinhaDoIntegrador/2026-11' } }), negado);
+  await assert.rejects(policy.assertMutation({
+    actor, mutation: { operation: 'set', options: { merge: true }, target: { kind: 'document', path: 'estabelecimentos/loja-1/LinhaDoIntegrador/2026-11' }, data: { segmentos: [] } },
+  }), negado);
+});

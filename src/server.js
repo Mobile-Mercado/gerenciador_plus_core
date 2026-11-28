@@ -63,6 +63,8 @@ import { RetornoDav } from './application/retornoDav/RetornoDav.js';
 import { FirestoreRetornoDavRepository } from './infra/firebase/FirestoreRetornoDavRepository.js';
 import { AlteradosHoje } from './application/integrador/AlteradosHoje.js';
 import { FirestoreAlteradosHojeRepository } from './infra/firebase/FirestoreAlteradosHojeRepository.js';
+import { LinhaDoMes } from './application/integrador/LinhaDoMes.js';
+import { FirestoreLinhaDoMesRepository } from './infra/firebase/FirestoreLinhaDoMesRepository.js';
 import { BrasilApiCnpj } from './infra/cnpj/BrasilApiCnpj.js';
 import { FieldValue } from 'firebase-admin/firestore';
 import { InstalacoesDosApps } from './application/admin/InstalacoesDosApps.js';
@@ -201,6 +203,8 @@ const app = createApp({
   retornoDav: new RetornoDav({ repositorio: new FirestoreRetornoDavRepository({ firestore }) }),
   // Cola 100, item 6: "Alterados hoje" da aba Integrador (produtos distintos do dia).
   alteradosHoje: new AlteradosHoje({ repositorio: new FirestoreAlteradosHojeRepository({ firestore }) }),
+  // Cola 102, item 4: linha do tempo do mes do integrador (gravada pela funcao registrarLinhaDoIntegrador).
+  linhaDoMes: new LinhaDoMes({ repositorio: new FirestoreLinhaDoMesRepository({ firestore }) }),
   historicoDoProduto: new HistoricoDoProduto({ repositorio: new FirestoreHistoricoDoProdutoRepository({ firestore, auth: firebaseAuth }) }),
   // Cola 65, item 5.1: painel "Produtos fora do app" da tela Produtos do Gerenciador Web.
   produtosForaDoApp: new ProdutosForaDoApp({ repositorio: new FirestoreProdutosForaDoAppRepository({ firestore }) }),

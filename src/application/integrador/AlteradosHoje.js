@@ -1,4 +1,4 @@
-import { contarAlterados, diaEmSaoPaulo, inicioDoDiaEmSaoPaulo } from '../../domain/integrador/alteradosHoje.js';
+import { contarPartes, diaEmSaoPaulo, inicioDoDiaEmSaoPaulo } from '../../domain/integrador/alteradosHoje.js';
 
 // Cola 100, item 6: "Alterados hoje" da faixa da aba Integrador, contado no Core (o integrador nao
 // muda). A tela pergunta a cada minuto; o resultado de cada loja fica guardado por 60 s nesta
@@ -20,7 +20,9 @@ export class AlteradosHoje {
     if (guardado && guardado.ate > agora.getTime()) return guardado.resposta;
     const desde = inicioDoDiaEmSaoPaulo(agora);
     const itens = await this.repositorio.itensDesde({ lojaId, desde });
-    const resposta = { dia, alterados: contarAlterados(itens) };
+    // Cola 102, item 2: o total e a divisao por preco, estoque e situacao (produtos distintos).
+    const partes = contarPartes(itens);
+    const resposta = { dia, alterados: partes.total, preco: partes.preco, estoque: partes.estoque, situacao: partes.situacao };
     if (this.guardados.size > 2000) this.guardados.clear();
     this.guardados.set(chave, { resposta, ate: agora.getTime() + GUARDA_MS });
     return resposta;

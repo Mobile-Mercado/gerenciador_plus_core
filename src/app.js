@@ -90,6 +90,7 @@ export function createApp({
   sessoesWebPublicadoEm = null,
   retornoDav = null,
   alteradosHoje = null,
+  linhaDoMes = null,
 }) {
   const app = express();
   // Barreira de escrita por chave de permissao, com cache por token.
@@ -243,7 +244,7 @@ export function createApp({
       createFirebaseAuthMiddleware({ required: true }),
       sessaoWeb,
       lojaAlvoDoAdmin,
-      createIntegradorRoutes({ alteradosHoje, requirePermission, accountForRequest }),
+      createIntegradorRoutes({ alteradosHoje, linhaDoMes, requirePermission, accountForRequest }),
     );
   }
   // Catalogo da loja a partir da lista padrao (Ativar, travadas, nome de exibicao).
