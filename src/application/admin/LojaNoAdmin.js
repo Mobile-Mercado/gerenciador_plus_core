@@ -482,6 +482,7 @@ export class LojaNoAdmin {
     for (const pedido of pedidos.deTeste) documentos.push(...await this.documentosAbaixo(pedido));
     const fotos = await this.fotosDaLoja(loja.id);
     const plano = await this.contasDaExclusao(loja);
+    const ligacoes = await this.ligacoesDaLoja(loja);
 
     // 2d: a copia completa fica guardada antes de apagar; se ela falha, nada e apagado.
     const copia = await this.guardarCopia({
@@ -499,13 +500,60 @@ export class LojaNoAdmin {
       }
     }
     const contas = await this.aplicarContas(loja, plano);
+    const ligacoesApagadas = await this.apagarLigacoes(ligacoes);
     const sai = this.oQueSai(loja, documentos, fotos);
     await copia.update({
-      situacao: 'excluida', excluidaEm: this.agora(), sai, contas, fotosComFalha,
+      situacao: 'excluida', excluidaEm: this.agora(), sai, contas, fotosComFalha, ligacoes: ligacoesApagadas,
     });
     return {
-      ...previa, excluida: true, documento: loja.data(), copiaId: copia.id, sai, fotos: fotos.length, fotosComFalha, contas,
+      ...previa, excluida: true, documento: loja.data(), copiaId: copia.id, sai, fotos: fotos.length, fotosComFalha, contas, ligacoes: ligacoesApagadas,
     };
+  }
+
+  // Cola do Thay B57-21, item 3: o que liga uma conta a esta loja fora dela, para apagar depois da
+  // exclusao (a claim adminOf sai em aplicarContas). So leitura aqui.
+  //   - Users com id = esta loja (o dono do cadastro antigo, e quem mais tiver o id dela): o id passa
+  //     a ser a outra loja que aponta para esse Users (userReference), se houver; senao, o id do
+  //     proprio documento, como o cadastro pelo servidor grava a conta sem loja (Users/{uid}.id = uid).
+  //   - pedidosDeLoja aprovado com lojaId = esta loja: o lojaId fica null.
+  async ligacoesDaLoja(loja) {
+    const usuarios = new Map();
+    const referencia = loja.data()?.userReference;
+    if (referencia && typeof referencia.get === 'function') {
+      const dono = await referencia.get();
+      if (dono.exists && dono.data()?.id === loja.id) usuarios.set(dono.ref.path, dono);
+    }
+    (await this.firestore.collection('Users').where('id', '==', loja.id).get()).docs
+      .forEach((usuario) => usuarios.set(usuario.ref.path, usuario));
+    const planoDosUsuarios = [];
+    for (const usuario of usuarios.values()) {
+      const outras = await this.firestore.collection('estabelecimentos').where('userReference', '==', usuario.ref).limit(2).get();
+      const outra = outras.docs.find((documento) => documento.id !== loja.id);
+      planoDosUsuarios.push({ ref: usuario.ref, antes: loja.id, depois: outra ? outra.id : usuario.id });
+    }
+    const pedidosDeLoja = (await this.firestore.collection('pedidosDeLoja').where('lojaId', '==', loja.id).get()).docs.map((pedido) => pedido.ref);
+    return { usuarios: planoDosUsuarios, pedidosDeLoja };
+  }
+
+  async apagarLigacoes({ usuarios, pedidosDeLoja }) {
+    const resultado = { usuarios: [], pedidosDeLoja: [], falhas: [] };
+    for (const { ref, antes, depois } of usuarios) {
+      try {
+        await ref.update({ id: depois });
+        resultado.usuarios.push({ caminho: ref.path, antes, depois });
+      } catch (error) {
+        resultado.falhas.push({ caminho: ref.path, erro: String(error?.message || error) });
+      }
+    }
+    for (const ref of pedidosDeLoja) {
+      try {
+        await ref.update({ lojaId: null, updatedAt: this.serverTimestamp() });
+        resultado.pedidosDeLoja.push(ref.path);
+      } catch (error) {
+        resultado.falhas.push({ caminho: ref.path, erro: String(error?.message || error) });
+      }
+    }
+    return resultado;
   }
 
   // Todos os documentos de ref para baixo (o proprio, se existe, e todas as subcolecoes, em qualquer
