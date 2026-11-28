@@ -6,7 +6,8 @@ import {
 } from '../../domain/cadastro/validacoes.js';
 import { quandoIso } from './PedidosDeLoja.js';
 import {
-  casoDaExclusao, clienteDoPedido, pagamentoAprovadoPeloSafrapay, pastasDaLojaNoStorage, pedidoDeTeste,
+  PASTA_DOS_PRODUTOS_FORA_DO_BANCO, casoDaExclusao, clienteDoPedido, pagamentoAprovadoPeloSafrapay, pastasDaLojaNoStorage,
+  pedidoDeTeste, produtoParaOBanco,
 } from '../../domain/loja/exclusaoDaLoja.js';
 
 // Estabelecimentos > abrir uma loja (Admin, rodada de 13/10/2026): contas da loja e se cada
@@ -23,8 +24,8 @@ const CAMPOS_EDITAVEIS = ['name', 'address', 'phone', 'cnpj'];
 const CAMPOS_ENDERECO = ['street', 'number', 'complement', 'neighborhood', 'city', 'uf', 'zipCode'];
 // Texto aprovado do bloco "Excluir loja" com algum pedido real (cola do Thay B57-20, item 1d).
 export const TEXTO_LOJA_COM_PEDIDOS = 'Esta loja tem pedidos: não se exclui. Dá para desligar no app.';
-// Copia da loja excluida guardada por 30 dias (cola B57-20, item 2d). Texto da falha: proposta, a
-// aprovar pelo Thay (nao esta na cola).
+// Copia da loja excluida guardada por 30 dias (cola B57-20, item 2d). Texto da falha aprovado na cola
+// do Thay B57-21, item 1; vale tambem para a guarda dos produtos fora do banco (item 6).
 const DIAS_DA_COPIA = 30;
 const TEXTO_COPIA_FALHOU = 'A cópia da loja não foi guardada, e nada foi apagado. Tente de novo.';
 
@@ -488,6 +489,15 @@ export class LojaNoAdmin {
     const copia = await this.guardarCopia({
       loja, previa, documentos, fotos, ator,
     });
+    // B57-21, item 6: depois da copia e antes de apagar, os produtos fora do banco; se falha, nada e
+    // apagado.
+    let produtosForaDoBanco;
+    try {
+      produtosForaDoBanco = await this.guardarProdutosForaDoBanco({ loja, nome: previa.nome, documentos, copiaId: copia.id });
+    } catch (error) {
+      await copia.set({ situacao: 'falhou' }, { merge: true }).catch(() => {});
+      throw new AppError(TEXTO_COPIA_FALHOU, { statusCode: 503, code: 'loja_copia_falhou', cause: error });
+    }
 
     for (const pedido of pedidos.deTeste) await this.firestore.recursiveDelete(pedido);
     await this.firestore.recursiveDelete(loja.ref);
@@ -503,11 +513,61 @@ export class LojaNoAdmin {
     const ligacoesApagadas = await this.apagarLigacoes(ligacoes);
     const sai = this.oQueSai(loja, documentos, fotos);
     await copia.update({
-      situacao: 'excluida', excluidaEm: this.agora(), sai, contas, fotosComFalha, ligacoes: ligacoesApagadas,
+      situacao: 'excluida', excluidaEm: this.agora(), sai, contas, fotosComFalha, ligacoes: ligacoesApagadas, produtosForaDoBanco,
     });
     return {
-      ...previa, excluida: true, documento: loja.data(), copiaId: copia.id, sai, fotos: fotos.length, fotosComFalha, contas, ligacoes: ligacoesApagadas,
+      ...previa, excluida: true, documento: loja.data(), copiaId: copia.id, sai, fotos: fotos.length, fotosComFalha, contas, ligacoes: ligacoesApagadas, produtosForaDoBanco,
     };
+  }
+
+  // Cola do Thay B57-21, item 6: os produtos da loja (Products, primeiro nivel) com codigo de barras
+  // valido e nome que nao estao no banco principal (produtosMobile, campo codbar) ficam em
+  // produtosForaDoBanco/{loja}_{codigo}, com nome, codigo, marca, unidade, categoria, subcategoria, a
+  // foto copiada para produtosForaDoBanco/{loja}/{codigo}/ no Storage e a loja de origem. Preco e
+  // estoque nao vao. Foto que nao esta no Storage: o produto vai sem foto. Outra falha: a guarda para.
+  async guardarProdutosForaDoBanco({
+    loja, nome, documentos, copiaId,
+  }) {
+    const prefixo = `${loja.ref.path}/Products/`;
+    const porCodigo = new Map();
+    documentos.forEach(({ caminho, dados }) => {
+      if (!caminho.startsWith(prefixo) || caminho.slice(prefixo.length).includes('/')) return;
+      const produto = produtoParaOBanco(dados);
+      if (produto && !porCodigo.has(produto.codigo)) porCodigo.set(produto.codigo, produto);
+    });
+    const candidatos = [...porCodigo.values()];
+    const foraDoBanco = [];
+    for (let inicio = 0; inicio < candidatos.length; inicio += 20) {
+      const pagina = candidatos.slice(inicio, inicio + 20);
+      const noBanco = await Promise.all(pagina.map(async (produto) => !(await this.firestore.collection('produtosMobile').where('codbar', '==', produto.codigo).limit(1).get()).empty));
+      pagina.forEach((produto, indice) => { if (!noBanco[indice]) foraDoBanco.push(produto); });
+    }
+    const agora = this.agora();
+    const itens = [];
+    for (const { fotoDeOrigem, ...produto } of foraDoBanco) {
+      let foto = null;
+      if (fotoDeOrigem && this.bucket) {
+        const destino = `${PASTA_DOS_PRODUTOS_FORA_DO_BANCO}/${loja.id}/${produto.codigo}/${fotoDeOrigem.split('/').pop()}`;
+        try {
+          await this.bucket.file(fotoDeOrigem).copy(destino);
+          foto = { caminho: destino, origem: fotoDeOrigem };
+        } catch (error) {
+          if (error?.code !== 404) throw error;
+        }
+      }
+      itens.push({
+        ref: this.firestore.collection(PASTA_DOS_PRODUTOS_FORA_DO_BANCO).doc(`${loja.id}_${produto.codigo}`),
+        dados: {
+          ...produto, foto, lojaDeOrigem: { id: loja.id, nome }, copiaId, guardadoEm: agora,
+        },
+      });
+    }
+    for (let inicio = 0; inicio < itens.length; inicio += 100) {
+      const lote = this.firestore.batch();
+      itens.slice(inicio, inicio + 100).forEach(({ ref, dados }) => lote.set(ref, dados));
+      await lote.commit();
+    }
+    return itens.length;
   }
 
   // Cola do Thay B57-21, item 3: o que liga uma conta a esta loja fora dela, para apagar depois da

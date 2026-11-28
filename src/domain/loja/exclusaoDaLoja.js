@@ -72,3 +72,63 @@ export function pastasDaLojaNoStorage(lojaId) {
   if (!id || id.includes('/')) return [];
   return [`appMobile/companyImages/${id}/`, `estabelecimentos/${id}/`];
 }
+
+// ===== Produtos fora do banco (cola do Thay B57-21, item 6) =====
+
+// Codigo de barras GTIN (EAN-8, UPC-A, EAN-13 ou GTIN-14) so com digitos e o digito de controle
+// conferido (modulo 10, pesos 3 e 1 a partir da direita).
+export function codigoDeBarrasValido(codigo) {
+  const texto = typeof codigo === 'string' || typeof codigo === 'number' ? String(codigo).trim() : '';
+  if (!/^\d+$/.test(texto) || ![8, 12, 13, 14].includes(texto.length)) return false;
+  const digitos = texto.split('').map(Number);
+  const soma = digitos.slice(0, -1).reverse().reduce((total, digito, indice) => total + digito * (indice % 2 === 0 ? 3 : 1), 0);
+  return (10 - (soma % 10)) % 10 === digitos.at(-1);
+}
+
+const textoOuNada = (valor) => (typeof valor === 'string' && valor.trim() ? valor.trim() : null);
+
+// Caminho da foto no Storage: folderPath + fileName gravados no produto, ou o caminho dentro do
+// endereco do Firebase Storage (.../o/{caminho}?...) ou do storage.googleapis.com/{bucket}/{caminho}.
+export function caminhoDaFoto(imagem) {
+  if (!imagem) return null;
+  if (typeof imagem === 'object' && textoOuNada(imagem.folderPath) && textoOuNada(imagem.fileName)) {
+    return `${imagem.folderPath.trim().replace(/\/+$/, '')}/${imagem.fileName.trim()}`;
+  }
+  const url = textoOuNada(typeof imagem === 'string' ? imagem : imagem.fileUrl);
+  if (!url) return null;
+  const doFirebase = url.match(/\/o\/([^?#]+)/);
+  if (doFirebase) {
+    try {
+      return decodeURIComponent(doFirebase[1]);
+    } catch {
+      return null;
+    }
+  }
+  const doGoogle = url.match(/^https:\/\/storage\.googleapis\.com\/[^/]+\/([^?#]+)/);
+  return doGoogle ? decodeURIComponent(doGoogle[1]) : null;
+}
+
+// O que vai do produto da loja para o banco: nome, codigo, marca, unidade, categoria e subcategoria
+// (a primeira prateleira) e o caminho da primeira foto. Preco e estoque nao vao. Sem codigo valido ou
+// sem nome: null.
+export function produtoParaOBanco(produto = {}) {
+  const codigo = String(produto?.barCode ?? produto?.barcode ?? produto?.codbar ?? '').trim();
+  const nome = textoOuNada(produto?.name);
+  if (!nome || !codigoDeBarrasValido(codigo)) return null;
+  const prateleira = Array.isArray(produto.shelves) ? produto.shelves.find((item) => item && typeof item === 'object') : null;
+  const parte = (id, nomeDaParte) => (textoOuNada(id) || textoOuNada(nomeDaParte) ? { id: textoOuNada(id), nome: textoOuNada(nomeDaParte) } : null);
+  const imagens = Array.isArray(produto.images) ? produto.images : [];
+  return {
+    nome,
+    codigo,
+    marca: textoOuNada(produto.brand) ?? textoOuNada(produto.marca),
+    unidade: textoOuNada(produto.unitType) ?? textoOuNada(produto.unityType),
+    categoria: prateleira ? parte(prateleira.productCategoryId, prateleira.categoryName) : null,
+    subcategoria: prateleira ? parte(prateleira.productSubcategoryId, prateleira.subcategoryName) : null,
+    fotoDeOrigem: imagens.map(caminhoDaFoto).find(Boolean) || null,
+  };
+}
+
+// Pasta do Storage das fotos guardadas, fora das pastas da loja (pastasDaLojaNoStorage): a exclusao
+// nao apaga.
+export const PASTA_DOS_PRODUTOS_FORA_DO_BANCO = 'produtosForaDoBanco';
