@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
 import sharp from 'sharp';
-import { BancoDeFotos, POR_PAGINA, VALIDADE_DA_MEMORIA_MS } from '../src/application/admin/BancoDeFotos.js';
+import { BancoDeFotos, POR_PAGINA } from '../src/application/admin/BancoDeFotos.js';
 import { produtoAVenda } from '../src/application/admin/BannersNoAdmin.js';
 import { produtoAVendaNoBanco, enviadaPeloNome, tokenDaUrl } from '../src/domain/bancoDeFotos/bancoDeFotos.js';
 import { createAdminRoutes } from '../src/http/routes/adminRoutes.js';
@@ -11,130 +11,15 @@ import { createAdminAuditMiddleware } from '../src/http/middlewares/adminAudit.j
 import { errorHandler } from '../src/http/middlewares/errorHandler.js';
 import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
 
+import {
+  AGORA, ARROZ, BucketEmMemoria, CAFE, FEIJAO, LEITE, MILHO, SABAO, aVenda, cenario, doBanco, imagem, parado, propria, urlDe,
+} from './apoio/bancoDeFotosDeMentira.js';
+
 // Cadastro de fotos do Admin (cola do Thay B57-23, item 1, e B57-23a, itens 1 e 2), com banco falso e
 // Storage em memoria. Aba 1: produtosForaDoBanco e fotos proprias de lojas ativas cujo codigo nao esta
 // no produtosMobile. Aba 2: codigo com foto no banco (produtosMobile/<codigo>.webp) e foto propria de
 // uma loja ativa. Gravacoes so pelo Core, sem sobrescrever, com a origem.
 
-const AGORA = new Date('2026-11-28T12:00:00Z');
-const BUCKET = 'demo-fotos.appspot.com';
-const ARROZ = '7891000100103';
-const SABAO = '036000291452';
-const CAFE = '7896004000015';
-const LEITE = '96385074';
-const FEIJAO = '7891234567895';
-const MILHO = '17891000100100';
-const urlDe = (caminho, token) => `https://firebasestorage.googleapis.com/v0/b/${BUCKET}/o/${encodeURIComponent(caminho)}?alt=media&token=${token}`;
-
-class BucketEmMemoria {
-  constructor(arquivos = {}) {
-    this.name = BUCKET;
-    this.arquivos = new Map();
-    this.geracao = 0;
-    this.saves = [];
-    this.copias = [];
-    this.apagados = [];
-    Object.entries(arquivos).forEach(([nome, { conteudo, tokens = [], criadoEm = '2024-03-10T10:00:00Z' }]) => this.por(nome, conteudo, tokens, criadoEm));
-  }
-
-  por(nome, conteudo, tokens, criadoEm = AGORA.toISOString()) {
-    this.geracao += 1;
-    this.arquivos.set(nome, {
-      conteudo: Buffer.from(conteudo), tokens, criadoEm, geracao: String(this.geracao), contentType: 'image/webp',
-    });
-  }
-
-  file(nome) {
-    const bucket = this;
-    const achar = () => {
-      const arquivo = bucket.arquivos.get(nome);
-      if (!arquivo) throw Object.assign(new Error(`No such object: ${BUCKET}/${nome}`), { code: 404 });
-      return arquivo;
-    };
-    return {
-      name: nome,
-      async getMetadata() {
-        const arquivo = achar();
-        return [{
-          size: String(arquivo.conteudo.length), timeCreated: arquivo.criadoEm, generation: arquivo.geracao, contentType: arquivo.contentType,
-          metadata: arquivo.tokens.length ? { firebaseStorageDownloadTokens: arquivo.tokens.join(',') } : {},
-        }];
-      },
-      async download() { return [Buffer.from(achar().conteudo)]; },
-      async save(conteudo, opcoes = {}) {
-        const atual = bucket.arquivos.get(nome);
-        const exigida = opcoes.preconditionOpts?.ifGenerationMatch;
-        if (exigida !== undefined && String(exigida) !== String(atual ? atual.geracao : 0)) {
-          throw Object.assign(new Error('At least one of the pre-conditions you specified did not hold.'), { code: 412 });
-        }
-        const tokens = String(opcoes.metadata?.metadata?.firebaseStorageDownloadTokens || '').split(',').filter(Boolean);
-        bucket.saves.push({ nome, tokens, contentType: opcoes.contentType });
-        bucket.por(nome, conteudo, tokens);
-      },
-      async copy(destino) {
-        const arquivo = achar();
-        const alvo = typeof destino === 'string' ? destino : destino.name;
-        bucket.copias.push([nome, alvo]);
-        bucket.por(alvo, arquivo.conteudo, arquivo.tokens, arquivo.criadoEm);
-      },
-      async delete() { achar(); bucket.apagados.push(nome); bucket.arquivos.delete(nome); },
-    };
-  }
-}
-
-async function imagem(largura, altura, cor = '#c33') {
-  return sharp({ create: { width: largura, height: altura, channels: 3, background: cor } }).png().toBuffer();
-}
-
-const aVenda = { isActive: true, isTrashed: false, currentPrice: 9.9, quantityInStock: 5 };
-const parado = { isActive: false, isTrashed: false, currentPrice: 9.9 };
-const doBanco = (codigo, token = 't-banco') => ({ fileName: `${codigo}.webp`, folderPath: 'produtosMobile', reference: `produtosMobile/${codigo}.webp`, fileUrl: urlDe(`produtosMobile/${codigo}.webp`, token) });
-const propria = (id, ms, token = `t-${id}`) => ({ fileName: `${ms}_undefined`, folderPath: `Products/${id}/images`, fileUrl: urlDe(`Products/${id}/images/${ms}_undefined`, token) });
-
-async function cenario({ validadeMs } = {}) {
-  const fotoDaLoja = await imagem(1000, 1000, '#36c');
-  const fotoDoBanco = await imagem(480, 480, '#c63');
-  const banco = new FirestoreEmMemoria({
-    'estabelecimentos/zg': { name: 'Zero Grau' },
-    'estabelecimentos/gs': { name: 'G&S Atacarejo' },
-    // Arroz: fora do banco, foto propria na Zero Grau (a venda) e outra na G&S (parado).
-    'estabelecimentos/zg/Products/p1': { name: 'Arroz tipo 1 5 kg', barCode: ARROZ, brand: 'Tio', unitType: 'un', images: [propria('p1', 1752191452925)], ...aVenda },
-    'estabelecimentos/gs/Products/q1': { name: 'Arroz T1 5kg', barCode: ARROZ, images: [propria('q1', 1752191000000)], ...parado },
-    // Arroz: dois produtos apontam para produtosMobile/<arroz>.webp, que nao existe: hoje nao abrem.
-    'estabelecimentos/gs/Products/q2': { name: 'Arroz', barCode: ARROZ, images: [doBanco(ARROZ, 'tk-velho-1')], ...aVenda },
-    'estabelecimentos/zg/Products/p9': { name: 'Arroz', barCode: ARROZ, images: [doBanco(ARROZ, 'tk-velho-2')], ...aVenda },
-    // Produto excluido (deletedAt) nao entra.
-    'estabelecimentos/zg/Products/p2': { name: 'Excluido', barCode: LEITE, images: [propria('p2', 1752191452000)], deletedAt: AGORA, ...aVenda },
-    // Feijao: esta no banco com foto (produtosMobile/<feijao>.webp); a Zero Grau tem foto propria.
-    'estabelecimentos/zg/Products/p3': { name: 'Feijão carioca 1 kg', barCode: FEIJAO, images: [propria('p3', 1762992000000)], ...aVenda },
-    'estabelecimentos/zg/Products/p4': { name: 'Feijão', barCode: FEIJAO, images: [doBanco(FEIJAO)], ...aVenda },
-    'estabelecimentos/gs/Products/q3': { name: 'Feijão', barCode: FEIJAO, images: [doBanco(FEIJAO)], ...parado },
-    'estabelecimentos/gs/Products/q4': { name: 'Feijão 2', barCode: FEIJAO, images: [doBanco(FEIJAO)], ...aVenda },
-    // Milho: no banco sem produtosMobile/<milho>.webp no Storage: nao entra na segunda aba.
-    'estabelecimentos/gs/Products/q5': { name: 'Milho verde', barCode: MILHO, images: [propria('q5', 1762000000000)], ...aVenda },
-    // Sabao sem foto nenhuma: nao entra.
-    'estabelecimentos/gs/Products/q6': { name: 'Sabão', barCode: SABAO, images: [], ...aVenda },
-    'produtosMobile/m1': { codbar: FEIJAO, nomeProduto: 'FEIJAO', images: [doBanco(FEIJAO)], createdAt: new Date('2024-03-01T12:00:00Z') },
-    'produtosMobile/m2': { codbar: MILHO, nomeProduto: 'MILHO' },
-    // Cafe: guardado de loja excluida, com foto; Leite: guardado sem foto.
-    [`produtosForaDoBanco/velha_${CAFE}`]: {
-      nome: 'Café torrado 500 g', codigo: CAFE, marca: 'Bom', unidade: 'un', foto: { caminho: `produtosForaDoBanco/velha/${CAFE}/c.jpg`, origem: 'Products/x/images/c.jpg' }, lojaDeOrigem: { id: 'velha', nome: 'Mercado Antigo' }, guardadoEm: AGORA,
-    },
-    [`produtosForaDoBanco/velha_${LEITE}`]: { nome: 'Leite integral 1 L', codigo: LEITE, foto: null, lojaDeOrigem: { id: 'velha', nome: 'Mercado Antigo' } },
-  });
-  const bucket = new BucketEmMemoria({
-    'Products/p1/images/1752191452925_undefined': { conteudo: fotoDaLoja, tokens: ['t-p1'] },
-    'Products/q1/images/1752191000000_undefined': { conteudo: await imagem(600, 600, '#9c3'), tokens: ['t-q1'] },
-    'Products/p3/images/1762992000000_undefined': { conteudo: fotoDaLoja, tokens: ['t-p3'] },
-    'Products/q5/images/1762000000000_undefined': { conteudo: fotoDaLoja, tokens: ['t-q5'] },
-    [`produtosMobile/${FEIJAO}.webp`]: { conteudo: fotoDoBanco, tokens: ['t-banco'], criadoEm: '2023-08-01T10:00:00Z' },
-    [`produtosForaDoBanco/velha/${CAFE}/c.jpg`]: { conteudo: await imagem(300, 300, '#630'), tokens: ['t-cafe'] },
-  });
-  let agora = AGORA;
-  const relogio = { agora: () => agora, avancar: (ms) => { agora = new Date(agora.getTime() + ms); } };
-  const fotos = new BancoDeFotos({ firestore: banco, bucket, agora: relogio.agora, ...(validadeMs ? { validadeMs } : {}) });
-  return { banco, bucket, fotos, relogio };
-}
 
 const ator = { uid: 'admin-1', email: 'admin@mobile.test' };
 
@@ -162,7 +47,8 @@ test('B57-23 1b: aba 1 lista o produtosForaDoBanco com a loja de origem e as fot
   // Foto guardada: a URL vem da chave do arquivo copiado.
   assert.equal(cafe.fotos[0].url, urlDe(`produtosForaDoBanco/velha/${CAFE}/c.jpg`, 't-cafe'));
   assert.deepEqual(resposta.itens[2].fotos, []);
-  assert.deepEqual(resposta.totais, { fora: 3, atualizacoes: 1 });
+  // B57-28, item 9: o milho (no banco sem o arquivo) tambem esta na segunda aba.
+  assert.deepEqual(resposta.totais, { fora: 3, atualizacoes: 2 });
   assert.deepEqual(resposta.codigos, [[ARROZ, 2, 2], [CAFE, 0, 1], [LEITE, 0, 0]]);
   assert.deepEqual(resposta.lojas.map((loja) => loja.nome), ['G&S Atacarejo', 'Mercado Antigo', 'Zero Grau']);
   // Os tokens dos produtos que nao abrem nao vao para a tela.
@@ -190,6 +76,9 @@ test('B57-23 1a: filtro de loja com "A venda agora / Nao estao a venda", busca e
   };
   for (let i = 0; i < 60; i += 1) banco.docs.set(`estabelecimentos/zg/Products/extra${i}`, { name: `Extra ${String(i).padStart(2, '0')}`, barCode: ean8(5500000 + i), images: [propria(`extra${i}`, 1752191452925)], ...aVenda });
   const { fotos: outras } = { fotos: new BancoDeFotos({ firestore: banco, bucket: fotos.bucket, agora: () => AGORA }) };
+  // A lista pronta e de antes dos 60 produtos novos: so muda depois da proxima montagem.
+  assert.equal((await outras.fora({ lojaId: 'zg', venda: 1 })).total, 1);
+  await outras.montarLista();
   const primeira = await outras.fora({ lojaId: 'zg', venda: 1 });
   assert.equal(primeira.itens.length, POR_PAGINA.fora);
   assert.equal(primeira.proximo, String(POR_PAGINA.fora));
@@ -202,9 +91,8 @@ test('B57-23 1a: filtro de loja com "A venda agora / Nao estao a venda", busca e
 test('B57-23a 1a: aba 2 com a foto do banco e a da loja, px, KB, desde, enviada em e quantos usam a do banco', async () => {
   const { fotos } = await cenario();
   const resposta = await fotos.atualizacoes({});
-  assert.equal(resposta.itens.length, 1);
+  assert.deepEqual(resposta.itens.map((item) => item.codigo), [FEIJAO, MILHO]);
   const [card] = resposta.itens;
-  assert.equal(card.codigo, FEIJAO);
   assert.deepEqual(card.loja, { id: 'zg', nome: 'Zero Grau', aVenda: true });
   // Usam a do banco: tres produtos de duas lojas apontam para produtosMobile/<feijao>.webp.
   assert.deepEqual(card.usam, { produtos: 3, lojas: 2 });
@@ -214,8 +102,8 @@ test('B57-23a 1a: aba 2 com a foto do banco e a da loja, px, KB, desde, enviada 
   assert.ok(card.banco.bytes > 0);
   assert.deepEqual([card.fotoDaLoja.largura, card.fotoDaLoja.altura], [1000, 1000]);
   assert.equal(card.fotoDaLoja.enviadaEm, '2025-11-13T00:00:00.000Z');
-  // Milho (no banco sem o arquivo) nao entra; filtro de loja vale aqui tambem.
-  assert.equal((await fotos.atualizacoes({ lojaId: 'gs', venda: 1 })).itens.length, 0);
+  // Filtro de loja vale aqui tambem (o milho e da G&S, a venda).
+  assert.deepEqual((await fotos.atualizacoes({ lojaId: 'gs', venda: 1 })).itens.map((item) => item.codigo), [MILHO]);
   assert.equal((await fotos.atualizacoes({ lojaId: 'zg', venda: 2 })).itens.length, 0);
   assert.deepEqual((await fotos.atualizacoes({ lojaId: 'zg', venda: 1 })).porVenda, { aVenda: 1, foraDeVenda: 0 });
 });
@@ -248,13 +136,17 @@ test('B57-23 1c e B57-23a 2: Adicionar grava doc e foto em produtosMobile/<codig
   assert.deepEqual(cafe.origemDaFoto.loja, { id: 'velha', nome: 'Mercado Antigo' });
   assert.equal([...banco.docs.values()].some((dados) => dados.codbar === LEITE), false);
   assert.equal(bucket.arquivos.has(`produtosMobile/${LEITE}.webp`), false);
-  // As fotos das lojas viram decisao: nao voltam na aba 2. A memoria foi apagada e a lista mudou.
+  // As fotos das lojas viram decisao: nao voltam na aba 2. So os itens gravados sairam da lista pronta,
+  // sem varrer de novo (B57-28, item 10); a proxima montagem tambem nao os traz.
   assert.equal(banco.dados(`bancoDeFotosDecisoes/${ARROZ}_zg`).decisao, 'adicionada');
   assert.equal(banco.dados(`bancoDeFotosDecisoes/${ARROZ}_gs`).escolhida, false);
   const depois = await fotos.fora({});
   assert.deepEqual(depois.itens.map((item) => item.codigo), [LEITE]);
-  assert.deepEqual((await fotos.atualizacoes({})).itens.map((item) => item.codigo), [FEIJAO]);
-  assert.equal(fotos.varreduras, 2);
+  assert.deepEqual(depois.totais, { fora: 1, atualizacoes: 2 });
+  assert.equal(fotos.varreduras, 1);
+  await fotos.montarLista();
+  assert.deepEqual((await fotos.fora({})).itens.map((item) => item.codigo), [LEITE]);
+  assert.deepEqual((await fotos.atualizacoes({})).itens.map((item) => item.codigo), [FEIJAO, MILHO]);
 });
 
 test('B57-23 1c: a foto escolhida no detalhe vale; doc com o mesmo codbar ou arquivo existente nao grava e volta no resultado', async () => {
@@ -309,7 +201,7 @@ test('B57-23a 1c: Trocar grava a foto da loja em produtosMobile/<codigo>.webp, g
   assert.equal(doc.fotoAnterior.caminho, anterior);
   assert.deepEqual(doc.images, [doBanco(FEIJAO)].map((imagem) => ({ ...imagem })), 'images ja apontava para o arquivo do banco: nao muda');
   assert.equal(banco.dados(`bancoDeFotosDecisoes/${FEIJAO}_zg`).decisao, 'trocada');
-  assert.deepEqual((await fotos.atualizacoes({})).itens, []);
+  assert.deepEqual((await fotos.atualizacoes({})).itens.map((item) => item.codigo), [MILHO]);
   // Nenhum produto das lojas mudou.
   assert.equal(banco.escritas.some(({ caminho }) => caminho.startsWith('estabelecimentos/')), false);
 });
@@ -317,19 +209,21 @@ test('B57-23a 1c: Trocar grava a foto da loja em produtosMobile/<codigo>.webp, g
 test('B57-23a 1b e 1c: Manter a do banco so tira o item da lista (decisao gravada), sem mexer no banco nem no Storage', async () => {
   const { fotos, banco, bucket } = await cenario();
   await fotos.atualizacoes({});
+  const antes = banco.escritas.length;
   const resultado = await fotos.manter({ codigo: FEIJAO, lojaId: 'zg' }, ator);
   assert.deepEqual(resultado, { codigo: FEIJAO, lojaId: 'zg', mantida: true });
-  assert.deepEqual(banco.escritas.map(({ caminho }) => caminho), [`bancoDeFotosDecisoes/${FEIJAO}_zg`]);
+  // So a decisao e a lista pronta (a parte e o estado) mudam.
+  assert.deepEqual(banco.escritas.slice(antes).map(({ caminho }) => caminho.replace(/partes\/.*/, 'partes/{parte}')), [`bancoDeFotosDecisoes/${FEIJAO}_zg`, 'bancoDeFotosLista/estado/partes/{parte}', 'bancoDeFotosLista/estado']);
   assert.equal(banco.dados(`bancoDeFotosDecisoes/${FEIJAO}_zg`).caminho, 'Products/p3/images/1762992000000_undefined');
   assert.deepEqual(bucket.saves, []);
-  assert.deepEqual((await fotos.atualizacoes({})).itens, []);
-  // Na proxima varredura tambem nao volta; foto nova da mesma loja volta.
-  fotos.esquecer();
-  assert.deepEqual((await fotos.atualizacoes({})).itens, []);
+  assert.deepEqual((await fotos.atualizacoes({})).itens.map((item) => item.codigo), [MILHO]);
+  // Na proxima montagem tambem nao volta; foto nova da mesma loja volta.
+  await fotos.montarLista();
+  assert.deepEqual((await fotos.atualizacoes({})).itens.map((item) => item.codigo), [MILHO]);
   banco.docs.set('estabelecimentos/zg/Products/p3', { ...banco.dados('estabelecimentos/zg/Products/p3'), images: [propria('p3', 1764000000000)] });
   bucket.por('Products/p3/images/1764000000000_undefined', await imagem(500, 500), ['t-p3b']);
-  fotos.esquecer();
-  assert.equal((await fotos.atualizacoes({})).itens.length, 1);
+  await fotos.montarLista();
+  assert.equal((await fotos.atualizacoes({})).itens.length, 2);
 });
 
 test('B57-23a 2: Enviar outra foto grava com a origem admin (fora do banco cria; no banco troca e guarda a anterior)', async () => {
@@ -347,16 +241,13 @@ test('B57-23a 2: Enviar outra foto grava com a origem admin (fora do banco cria;
   await assert.rejects(fotos.enviarFoto({ codigo: '123', conteudo: enviada }, ator), (erro) => erro.code === 'banco_codigo_invalido');
 });
 
-test('B57-23: memoria de 5 minutos, uma varredura para chamadas juntas, e de novo depois do prazo', async () => {
+test('B57-23 e B57-28 10: uma montagem para chamadas juntas; depois a tela so le o pronto, sem varrer', async () => {
   const { fotos, relogio } = await cenario();
   await Promise.all([fotos.fora({}), fotos.atualizacoes({}), fotos.fora({ busca: 'x' })]);
   assert.equal(fotos.varreduras, 1);
-  relogio.avancar(VALIDADE_DA_MEMORIA_MS - 1000);
+  relogio.avancar(24 * 60 * 60 * 1000);
   await fotos.fora({});
   assert.equal(fotos.varreduras, 1);
-  relogio.avancar(2000);
-  await fotos.fora({});
-  assert.equal(fotos.varreduras, 2);
 });
 
 test('B57-23: rotas protegidas pelo admin da plataforma; gravacoes no registro do Admin', async () => {

@@ -23,6 +23,7 @@ import { IconesComIa } from './application/admin/IconesComIa.js';
 import { AparenciaDaHome } from './application/admin/AparenciaDaHome.js';
 import { BannersNoAdmin } from './application/admin/BannersNoAdmin.js';
 import { BancoDeFotos } from './application/admin/BancoDeFotos.js';
+import { criarConferenciaDaAgenda } from './infra/google/tokenDaAgenda.js';
 import { EntregadoresDaLoja } from './application/loja/EntregadoresDaLoja.js';
 import { MotivosDaSeparacao } from './application/loja/MotivosDaSeparacao.js';
 import { FormasDePagamento } from './application/loja/FormasDePagamento.js';
@@ -170,6 +171,8 @@ const app = createApp({
   formasDePagamento: new FormasDePagamento({ firestore }),
   // Cola B57-23 e B57-23a: Cadastro de fotos do Admin (abas Fora do banco e Atualizacoes dos lojistas).
   bancoDeFotos: new BancoDeFotos({ firestore, bucket: getStorageBucket(env.STORAGE_BUCKET), Timestamp }),
+  // Cola B57-28, item 10: agenda que remonta a lista do Cadastro de fotos (desligada sem as duas variaveis).
+  conferirAgenda: criarConferenciaDaAgenda({ conta: env.BANCO_DE_FOTOS_AGENDA_CONTA, publico: env.BANCO_DE_FOTOS_AGENDA_PUBLICO }),
   entregadoresDaLoja: new EntregadoresDaLoja({ firestore }),
   motivosDaSeparacao: new MotivosDaSeparacao({ firestore }),
   verificarAppCheck: (token) => getFirebaseAppCheck().verifyToken(token),

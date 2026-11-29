@@ -78,7 +78,11 @@ export function paraData(valor) {
   return null;
 }
 
-const iso = (data) => (data ? data.toISOString() : null);
+// Data em texto ISO: da varredura vem Date; da lista guardada (B57-28, item 10), ja em texto.
+const iso = (data) => {
+  if (!data) return null;
+  return typeof data === 'string' ? data : data.toISOString();
+};
 const semAcento = (valor) => String(valor || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 // Monta as duas abas a partir do que a varredura leu.
@@ -122,9 +126,13 @@ export function montarAbas({ lojas = [], produtos = [], foraDoBanco = [], noBanc
       if (apontaParaOBanco(foto.caminho, caminhosDoBanco)) {
         // Quem usa a foto do banco: so quem aponta para produtosMobile/<codigo>.webp (a que a troca muda).
         if (foto.caminho === canonico) {
-          if (!usam.has(codigo)) usam.set(codigo, { produtos: 0, lojas: new Set() });
+          if (!usam.has(codigo)) usam.set(codigo, { produtos: 0, lojas: new Set(), tokens: new Set() });
           usam.get(codigo).produtos += 1;
           usam.get(codigo).lojas.add(lojaId);
+          // Chave da URL desses produtos: se o arquivo do banco ainda nao existe, a troca grava com ela
+          // (cola B57-28, item 9) e eles passam a abrir.
+          const token = tokenDaUrl(foto.url);
+          if (token) usam.get(codigo).tokens.add(token);
         }
         continue;
       }
@@ -194,7 +202,7 @@ export function montarAbas({ lojas = [], produtos = [], foraDoBanco = [], noBanc
   const atualizacoes = [...trocas.values()].map((troca) => {
     const uso = usam.get(troca.codigo);
     return {
-      ...troca, lojaNome: nomes.get(troca.lojaId) || troca.lojaId, usam: { produtos: uso?.produtos || 0, lojas: uso?.lojas.size || 0 }, docsDoBanco: noBanco.get(troca.codigo) || [],
+      ...troca, lojaNome: nomes.get(troca.lojaId) || troca.lojaId, usam: { produtos: uso?.produtos || 0, lojas: uso?.lojas.size || 0 }, tokensUsam: [...(uso?.tokens || [])], docsDoBanco: noBanco.get(troca.codigo) || [],
     };
   }).sort((a, b) => (b.enviadaEm?.getTime() || 0) - (a.enviadaEm?.getTime() || 0) || a.codigo.localeCompare(b.codigo) || a.lojaId.localeCompare(b.lojaId));
   return { fora: listaFora, atualizacoes, nomes };

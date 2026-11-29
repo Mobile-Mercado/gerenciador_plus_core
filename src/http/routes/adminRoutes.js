@@ -158,6 +158,12 @@ export function createAdminRoutes({
       response.set('Cache-Control', 'private, max-age=300');
       response.send(conteudo);
     }));
+    // Cola B57-28, item 10: monta a lista pronta agora (logo depois da publicacao, ou quando quiser).
+    router.post('/banco-de-fotos/montar', asyncHandler(async (request, response) => {
+      const resultado = await bancoDeFotos.montarLista(`admin:${request.auth?.uid || ''}`);
+      response.locals.auditoria = { acao: 'banco_de_fotos_montar', totais: resultado.totais, ms: resultado.ms };
+      response.json({ data: resultado });
+    }));
     router.post('/banco-de-fotos/fora/adicionar', asyncHandler(async (request, response) => {
       const { itens } = adicionarAoBancoSchema.parse(request.body ?? {});
       const resultado = await bancoDeFotos.adicionar(itens, atorDe(request));

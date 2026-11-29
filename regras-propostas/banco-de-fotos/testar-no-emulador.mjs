@@ -151,7 +151,7 @@ await caso('Adicionar: cria o doc (Timestamp, origem loja) e a foto; o mesmo cod
   // De novo, por outra instancia (outra instancia do Core) que ainda tem o codigo na lista: nao grava.
   const outra = new BancoDeFotos({ firestore: banco, bucket: new BucketEmMemoria(), Timestamp, agora: () => AGORA });
   await semearSoAsFotos(outra.bucket);
-  const listaVelha = await outra.varredura();
+  const listaVelha = await outra.carregarLista();
   listaVelha.fora.push({ codigo: FORA[0], nome: 'Fora 0', fotos: [{ caminho: 'Products/f0/images/1752191452925_undefined', lojas: ['zg'] }], lojas: { zg: 1 }, origens: [] });
   const repetida = await outra.adicionar([{ codigo: FORA[0] }], ator);
   assert.deepEqual(repetida.naoGravadas, [{ codigo: FORA[0], motivo: 'ja_no_banco' }]);
@@ -168,7 +168,7 @@ await caso('Transacao: dois "Adicionar" do mesmo codigo ao mesmo tempo gravam um
   const b = new BancoDeFotos({ firestore: banco, bucket: new BucketEmMemoria(), Timestamp, agora: () => AGORA });
   await semearSoAsFotos(a.bucket);
   await semearSoAsFotos(b.bucket);
-  await Promise.all([a.varredura(), b.varredura()]);
+  await Promise.all([a.carregarLista(), b.carregarLista()]);
   const [ra, rb] = await Promise.all([a.adicionar([{ codigo: FORA[5] }], ator), b.adicionar([{ codigo: FORA[5] }], ator)]);
   assert.equal(ra.adicionadas.length + rb.adicionadas.length, 1, JSON.stringify([ra, rb]));
   assert.equal((await banco.collection('produtosMobile').where('codbar', '==', FORA[5]).get()).size, 1);
@@ -190,16 +190,69 @@ await caso('Trocar: a foto da loja vai para produtosMobile/<codigo>.webp, a ante
 await caso('Manter: so a decisao em bancoDeFotosDecisoes, e o item nao volta na proxima varredura', async () => {
   await banco.doc('estabelecimentos/zg/Products/p3').update({ images: [propria('p3', 1764000000000)] });
   bucket.por('Products/p3/images/1764000000000_undefined', await sharp({ create: { width: 200, height: 200, channels: 3, background: '#999' } }).png().toBuffer(), ['t-p3b']);
-  fotos.esquecer();
+  await fotos.montarLista();
   assert.equal((await fotos.atualizacoes({})).total, 1);
   const antes = (await banco.doc('produtosMobile/feijao').get()).data();
   await fotos.manter({ codigo: FEIJAO, lojaId: 'zg' }, ator);
   assert.deepEqual((await banco.doc('produtosMobile/feijao').get()).data(), antes);
   assert.equal((await banco.doc(`bancoDeFotosDecisoes/${FEIJAO}_zg`).get()).data().decisao, 'manter');
-  fotos.esquecer();
+  await fotos.montarLista();
   assert.equal((await fotos.atualizacoes({})).total, 0);
+});
+
+// ===== Cola B57-28, itens 9 e 10 =====
+await caso('B57-28 10: lista pronta (estado com Timestamp e partes); outra instancia le sem varrer; gravacao sobe a versao', async () => {
+  const montada = await fotos.montarLista();
+  const estado = (await banco.doc('bancoDeFotosLista/estado').get()).data();
+  assert.equal(estado.geracao, montada.geracao);
+  assert.ok(estado.montadaEm instanceof Timestamp);
+  const partes = await banco.collection('bancoDeFotosLista/estado/partes').where('geracao', '==', montada.geracao).get();
+  assert.equal(partes.size, montada.partes.fora + montada.partes.atualizacoes);
+  const leitora = new BancoDeFotos({ firestore: banco, bucket, Timestamp, agora: () => AGORA });
+  const inicio = Date.now();
+  const resposta = await leitora.fora({});
+  const ms = Date.now() - inicio;
+  assert.equal(leitora.varreduras, 0);
+  assert.equal(resposta.total, estado.totais.fora);
+  // Gravacao do Admin (Adicionar) por outra instancia: so o item sai, numa transacao, e a versao sobe.
+  const codigo = resposta.itens[0].codigo;
+  await fotos.adicionar([{ codigo }], ator);
+  const depois = (await banco.doc('bancoDeFotosLista/estado').get()).data();
+  assert.equal(depois.versao, 1);
+  assert.equal(depois.totais.fora, estado.totais.fora - 1);
+  const relida = await leitora.fora({});
+  assert.equal(relida.total, estado.totais.fora - 1);
+  assert.equal(relida.codigos.some(([outro]) => outro === codigo), false);
+  casos.push([`(medida) abrir a aba 1 lendo o pronto no emulador: ${ms} ms`, 'info']);
+});
+
+await caso('B57-28 10: trava valida recusa a segunda montagem (409); vencida, deixa', async () => {
+  await banco.doc('bancoDeFotosLista/trava').set({ ate: AGORA.getTime() + 60000, por: 'outra' });
+  const outra = new BancoDeFotos({ firestore: banco, bucket, Timestamp, agora: () => AGORA });
+  await assert.rejects(outra.montarLista(), (erro) => erro.code === 'banco_lista_montando');
+  await banco.doc('bancoDeFotosLista/trava').set({ ate: AGORA.getTime() - 1, por: 'outra' });
+  await outra.montarLista();
+  assert.equal((await banco.doc('bancoDeFotosLista/trava').get()).exists, false);
+});
+
+await caso('B57-28 9: codigo no banco sem arquivo entra com o "Banco" sem foto; Trocar cria o arquivo e o doc aponta para ele', async () => {
+  const codigo = NO_BANCO[0];
+  await banco.doc('estabelecimentos/zg/Products/sem-arquivo').set({ name: 'Sem arquivo', barCode: codigo, images: [propria('sem-arquivo', 1763500000000)], ...aVenda });
+  bucket.por('Products/sem-arquivo/images/1763500000000_undefined', await sharp({ create: { width: 700, height: 700, channels: 3, background: '#09c' } }).png().toBuffer(), ['t-sa']);
+  await fotos.montarLista();
+  const card = (await fotos.atualizacoes({})).itens.find((item) => item.codigo === codigo);
+  assert.equal(card.banco.caminho, null);
+  assert.deepEqual(card.usam, { produtos: 1, lojas: 1 });
+  const resultado = await fotos.trocar({ codigo, lojaId: 'zg' }, ator);
+  assert.equal(resultado.anterior, null);
+  assert.deepEqual(bucket.arquivos.get(`produtosMobile/${codigo}.webp`).tokens.slice(1), ['t-banco']);
+  const doc = (await banco.doc('produtosMobile/b0').get()).data();
+  assert.equal(doc.images[0].reference, `produtosMobile/${codigo}.webp`);
+  assert.equal(doc.origemDaFoto.origem, 'loja');
+  assert.equal(doc.fotoAnterior.caminho, null);
+  assert.equal((await fotos.atualizacoes({})).itens.some((item) => item.codigo === codigo), false);
 });
 
 console.table(casos);
 await fetch(`http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/${PROJETO}/databases/(default)/documents`, { method: 'DELETE' });
-process.exit(casos.every(([, resultado]) => resultado === 'ok') ? 0 : 1);
+process.exit(casos.every(([, resultado]) => resultado === 'ok' || resultado === 'info') ? 0 : 1);
