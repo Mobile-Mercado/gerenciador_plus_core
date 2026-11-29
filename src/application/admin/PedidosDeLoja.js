@@ -173,12 +173,33 @@ export class PedidosDeLoja {
       await this.auth.setCustomUserClaims(uid, claimsAntigas);
       throw error;
     }
+    await this.tirarMarcaDeLojaExcluida(uid, pedido.data()?.userReference);
     try {
       await this.jornada?.aprovada(pedido.data()?.instalacaoId, lojaRef.id);
     } catch {
       // O funil perde a marca da aprovacao; a loja e o pedido ficam.
     }
     return { ...linhaDoPedido(await pedido.ref.get()), uidDono: uid, claimsAntigas, claimsNovas };
+  }
+
+  // Cola do Thay B57-30, item 1a: com a loja nova aprovada, a marca lojaExcluida (B57-23, item 2) sai
+  // dos Users do dono (o do pedido, Users/{uid} e os de userAuthId = uid). Falha aqui nao desfaz a
+  // aprovacao: o dono ja tem loja, e a situacao nao olha a marca de quem tem loja.
+  async tirarMarcaDeLojaExcluida(uid, referencia) {
+    try {
+      const colecao = this.firestore.collection('Users');
+      const [proprio, daConta, doPedido] = await Promise.all([
+        colecao.doc(uid).get(),
+        colecao.where('userAuthId', '==', uid).limit(5).get(),
+        referencia && typeof referencia.get === 'function' ? referencia.get() : null,
+      ]);
+      const marcados = new Map();
+      [proprio, doPedido, ...daConta.docs].filter((usuario) => usuario?.exists && usuario.data()?.lojaExcluida)
+        .forEach((usuario) => marcados.set(usuario.ref.path, usuario.ref));
+      for (const ref of marcados.values()) await ref.update({ lojaExcluida: FieldValue.delete() });
+    } catch {
+      // A marca fica; o dono entra pela loja nova do mesmo jeito.
+    }
   }
 
   async recusar(pedidoId, motivo, ator = {}) {
