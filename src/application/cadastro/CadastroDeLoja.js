@@ -373,18 +373,24 @@ export class CadastroDeLoja {
   // Cola do Thay B57-23, item 2: lojaExcluida true quando a unica loja do dono foi excluida no Admin
   // (o app mostra "Esta loja foi excluída. Fale com a Móbile." no login e sai da conta). So se olha
   // sem pedido (cadastro antigo, que antes dava 404) ou com o pedido aprovado sem lojaId (a exclusao
-  // tira o lojaId do pedido); o pedido em analise, recusado ou aprovado com loja segue como antes.
+  // tira o lojaId do pedido); o pedido aprovado com loja segue como antes.
+  // Cola do Thay B57-30, item 1a: a marca so vale para quem tenta entrar na loja excluida. Vale o
+  // pedido mais novo da conta; o pedido em analise, em conversa ou recusado mais novo que a exclusao
+  // segue o fluxo do pedido (lojaExcluida false). So o pedido mais velho que a exclusao, com as duas
+  // datas conhecidas, fica com a marca.
   async situacao(uid) {
-    const [pedido, usuario] = await Promise.all([
-      this.pedidoDoDono(uid).catch((error) => {
-        if (error?.code === 'cadastro_pedido_nao_encontrado') return null;
-        throw error;
-      }),
-      this.auth.getUser(uid),
-    ]);
+    const [pedido, usuario] = await Promise.all([this.pedidoMaisNovoDoDono(uid), this.auth.getUser(uid)]);
     const dados = pedido?.data() || {};
     const aprovado = dados.status === STATUS.APROVADA;
-    const lojaExcluida = (!pedido || (aprovado && !dados.lojaId)) && Boolean(await this.lojaExcluidaDoDono(uid));
+    let lojaExcluida = false;
+    if (!pedido || (aprovado && !dados.lojaId)) {
+      lojaExcluida = Boolean(await this.lojaExcluidaDoDono(uid));
+    } else if (!aprovado) {
+      const marca = await this.lojaExcluidaDoDono(uid, { soAMarca: true });
+      const criadoEm = comoData(dados.createdAt);
+      const excluidaEm = comoData(marca?.excluidaEm);
+      lojaExcluida = Boolean(marca && criadoEm && excluidaEm && criadoEm <= excluidaEm);
+    }
     if (!pedido && !lojaExcluida) {
       throw new AppError('Não achamos o pedido de loja desta conta.', { statusCode: 404, code: 'cadastro_pedido_nao_encontrado' });
     }
@@ -408,7 +414,9 @@ export class CadastroDeLoja {
   // lojaExcluida no Users do dono (gravada pela exclusao desde a B57-23) ou, para as lojas excluidas
   // antes, o dono nas contas da copia em lojasExcluidas (a copia expira em 30 dias). Os Users da conta
   // sao o Users/{uid} (cadastro pelo servidor) e os de userAuthId = uid (cadastro antigo).
-  async lojaExcluidaDoDono(uid) {
+  // soAMarca (B57-30): so a marca no Users, sem ler as copias (a situacao do pedido em analise e lida
+  // a cada poucos segundos pelo app).
+  async lojaExcluidaDoDono(uid, { soAMarca = false } = {}) {
     const colecao = this.firestore.collection('Users');
     const [proprio, daConta] = await Promise.all([
       colecao.doc(uid).get(),
@@ -421,12 +429,33 @@ export class CadastroDeLoja {
       if (!lojas.empty) return null;
     }
     const marcado = [...usuarios.values()].map((usuario) => usuario.data()?.lojaExcluida).find((marca) => marca?.lojaId);
-    if (marcado) return { lojaId: marcado.lojaId, nome: marcado.nome || null };
+    if (marcado) return { lojaId: marcado.lojaId, nome: marcado.nome || null, excluidaEm: marcado.excluidaEm || null };
+    if (soAMarca) return null;
     const copias = await this.firestore.collection('lojasExcluidas').where('situacao', '==', 'excluida')
       .select('lojaId', 'nome', 'contas').limit(1000).get();
     const copia = copias.docs.find((documento) => (documento.data()?.contas || [])
       .some((conta) => conta?.uid === uid && conta?.papel === 'dono'));
     return copia ? { lojaId: copia.data().lojaId || null, nome: copia.data().nome || null } : null;
+  }
+
+  // Cola do Thay B57-30, item 1a: o pedido de loja mais novo da conta (pelo createdAt), entre o do
+  // Users/{uid}.pedidoDeLojaId e os de userReference = Users/{uid}; null sem nenhum. Depois de uma
+  // exclusao, o Users pode ainda apontar para o pedido velho aprovado.
+  async pedidoMaisNovoDoDono(uid) {
+    if (!uid) {
+      throw new AppError('Login obrigatório.', { statusCode: 401, code: 'auth_token_required' });
+    }
+    const usuarioRef = this.firestore.collection('Users').doc(uid);
+    const usuario = await usuarioRef.get();
+    const pedidoId = usuario.exists ? usuario.data()?.pedidoDeLojaId : null;
+    const [doUsuario, daReferencia] = await Promise.all([
+      pedidoId ? this.firestore.collection(COLECAO_PEDIDOS).doc(pedidoId).get() : null,
+      this.firestore.collection(COLECAO_PEDIDOS).where('userReference', '==', usuarioRef).limit(10).get(),
+    ]);
+    const pedidos = new Map();
+    [doUsuario, ...daReferencia.docs].filter((pedido) => pedido?.exists).forEach((pedido) => pedidos.set(pedido.id, pedido));
+    const quando = (pedido) => comoData(pedido.data()?.createdAt)?.getTime() ?? 0;
+    return [...pedidos.values()].sort((a, b) => quando(b) - quando(a))[0] || null;
   }
 
   // Logo e fachada do cadastro: so o dono, so na propria loja e so antes da decisao.
@@ -451,6 +480,12 @@ export function situacaoParaOApp(status) {
   if (status === STATUS.RECUSADA) return 'recusado';
   if (status === STATUS.AGUARDANDO_EMAIL) return 'aguardando_email';
   return 'em_analise';
+}
+
+function comoData(valor) {
+  if (!valor) return null;
+  if (typeof valor.toDate === 'function') return valor.toDate();
+  return valor instanceof Date ? valor : null;
 }
 
 function paraIso(valor) {
