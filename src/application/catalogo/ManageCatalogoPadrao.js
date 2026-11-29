@@ -4,6 +4,7 @@ import { AppError } from '../../domain/errors/AppError.js';
 import { categoriaProtegida } from '../../domain/catalogo/categoriasProtegidas.js';
 import { chaveDoNome, formatarNome } from '../../domain/catalogo/formatarNome.js';
 import { travadaNaLoja } from '../../domain/catalogo/regraDaTrava.js';
+import { COLECOES_DO_FORMATO_ANTIGO, PRODUTOS_DO_FORMATO_ANTIGO } from '../../domain/loja/exclusaoDaLoja.js';
 
 // Lista padrao no Admin: categoriasProdutos e subcategoriasProdutos. Cada item tem tres
 // estados (decisao do Thay de 12/10/2026):
@@ -417,12 +418,21 @@ export class ManageCatalogoPadrao {
   // Pedidos do cadastro novo (status diferente de aprovada) ficam em Pedidos de loja, nao aqui.
   // Loja sem name mostra nomeEstabelecimento quando existir.
   // logoUrl (chatProfileImageUrl): o seletor de loja da tela Aparencias (cola B56-05).
+  //
+  // Cola do Thay B57-26, item 2: o numero de produtos soma o formato antigo (produtos e
+  // produtosInconsistentes com estabelecimentoId da loja), como a ficha (LojaNoAdmin.previaDaExclusao).
+  // Tres contagens agregadas por loja, todas em paralelo.
   async estabelecimentos() {
     const snapshot = await this.firestore.collection('estabelecimentos').select('name', 'fantasyName', 'nomeEstabelecimento', 'address', 'isActive', 'createdAt', 'status', 'chatProfileImageUrl').get();
     const lojas = snapshot.docs.filter((documento) => !documento.data()?.status || documento.data()?.status === 'aprovada');
+    const contar = async (consulta) => Number((await consulta.count().get()).data()?.count) || 0;
+    const antigos = COLECOES_DO_FORMATO_ANTIGO.filter(({ colecao }) => PRODUTOS_DO_FORMATO_ANTIGO.includes(colecao));
     return Promise.all(lojas.map(async (documento) => {
       const data = documento.data() || {};
-      const contagem = await this.firestore.collection('estabelecimentos').doc(documento.id).collection('Products').count().get();
+      const totais = await Promise.all([
+        contar(this.firestore.collection('estabelecimentos').doc(documento.id).collection('Products')),
+        ...antigos.map(({ colecao, campo }) => contar(this.firestore.collection(colecao).where(campo, '==', documento.id))),
+      ]);
       return {
         id: documento.id,
         nome: data.fantasyName || data.name || data.nomeEstabelecimento || documento.id,
@@ -431,7 +441,7 @@ export class ManageCatalogoPadrao {
         cidade: data.address?.city || null,
         uf: data.address?.uf || data.address?.state || null,
         ativa: data.isActive !== false,
-        produtos: Number(contagem.data()?.count) || 0,
+        produtos: totais.reduce((soma, valor) => soma + valor, 0),
         logoUrl: data.chatProfileImageUrl || null,
       };
     }));
