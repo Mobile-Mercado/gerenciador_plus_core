@@ -68,7 +68,10 @@ test('B57-21 3: dono do cadastro novo (Users/{uid}.id = uid) fica sem loja; o pe
   assert.equal(banco.dados('pedidosDeLoja/ped-1').lojaId, null);
   assert.equal(banco.dados('pedidosDeLoja/ped-1').status, 'aprovada');
   assert.equal(banco.dados('pedidosDeLoja/ped-2').lojaId, 'loja-10');
-  assert.deepEqual(banco.dados('Users/uid-dono'), { id: 'uid-dono', userAuthId: 'uid-dono', pedidoDeLojaId: 'ped-1' });
+  // Cola B57-23, item 2: o Users so ganha a marca lojaExcluida.
+  const { lojaExcluida, ...usuario } = banco.dados('Users/uid-dono');
+  assert.deepEqual(usuario, { id: 'uid-dono', userAuthId: 'uid-dono', pedidoDeLojaId: 'ped-1' });
+  assert.equal(lojaExcluida.lojaId, 'loja-1');
   assert.deepEqual(resultado.ligacoes.pedidosDeLoja, ['pedidosDeLoja/ped-1']);
   assert.equal((await sessao('uid-dono', { adminOf: 'loja-1' })).hasEstablishment, false);
 });

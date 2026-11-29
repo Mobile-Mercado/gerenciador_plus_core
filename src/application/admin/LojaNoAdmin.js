@@ -600,6 +600,7 @@ export class LojaNoAdmin {
     }
     const contas = await this.aplicarContas(loja, plano);
     const ligacoesApagadas = await this.apagarLigacoes(ligacoes);
+    await this.marcarLojaExcluidaNoDono(loja, previa.nome);
     const sai = this.oQueSai(loja, documentos, fotos);
     await copia.update({
       situacao: 'excluida', excluidaEm: this.agora(), sai, contas, fotosComFalha, ligacoes: ligacoesApagadas, produtosForaDoBanco, naoSaem: previa.naoSaem,
@@ -690,6 +691,20 @@ export class LojaNoAdmin {
     }
     const pedidosDeLoja = (await this.firestore.collection('pedidosDeLoja').where('lojaId', '==', loja.id).get()).docs.map((pedido) => pedido.ref);
     return { usuarios: planoDosUsuarios, pedidosDeLoja };
+  }
+
+  // Cola do Thay B57-23, item 2: o Users do dono (o userReference da loja) guarda a loja excluida,
+  // para o App Gerenciador mostrar "Esta loja foi excluída. Fale com a Móbile." (CadastroDeLoja.situacao)
+  // tambem depois que a copia em lojasExcluidas expira. Falha aqui nao para a exclusao.
+  async marcarLojaExcluidaNoDono(loja, nome) {
+    const referencia = loja.data()?.userReference;
+    if (!referencia || typeof referencia.update !== 'function') return false;
+    try {
+      await referencia.update({ lojaExcluida: { lojaId: loja.id, nome: nome || null, excluidaEm: this.agora() } });
+      return true;
+    } catch (error) {
+      return false;
+    }
   }
 
   async apagarLigacoes({ usuarios, pedidosDeLoja }) {
