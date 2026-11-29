@@ -370,14 +370,29 @@ export class CadastroDeLoja {
   }
 
   // O que o app mostra nas telas 6, E6, E7 e "aprovado". lojaId so existe depois do "Aprovar".
+  // Cola do Thay B57-23, item 2: lojaExcluida true quando a unica loja do dono foi excluida no Admin
+  // (o app mostra "Esta loja foi excluída. Fale com a Móbile." no login e sai da conta). So se olha
+  // sem pedido (cadastro antigo, que antes dava 404) ou com o pedido aprovado sem lojaId (a exclusao
+  // tira o lojaId do pedido); o pedido em analise, recusado ou aprovado com loja segue como antes.
   async situacao(uid) {
-    const [pedido, usuario] = await Promise.all([this.pedidoDoDono(uid), this.auth.getUser(uid)]);
-    const dados = pedido.data() || {};
+    const [pedido, usuario] = await Promise.all([
+      this.pedidoDoDono(uid).catch((error) => {
+        if (error?.code === 'cadastro_pedido_nao_encontrado') return null;
+        throw error;
+      }),
+      this.auth.getUser(uid),
+    ]);
+    const dados = pedido?.data() || {};
     const aprovado = dados.status === STATUS.APROVADA;
+    const lojaExcluida = (!pedido || (aprovado && !dados.lojaId)) && Boolean(await this.lojaExcluidaDoDono(uid));
+    if (!pedido && !lojaExcluida) {
+      throw new AppError('Não achamos o pedido de loja desta conta.', { statusCode: 404, code: 'cadastro_pedido_nao_encontrado' });
+    }
     return {
-      pedidoId: pedido.id,
+      lojaExcluida,
+      pedidoId: pedido?.id || null,
       status: dados.status || null,
-      situacao: situacaoParaOApp(dados.status),
+      situacao: pedido ? situacaoParaOApp(dados.status) : null,
       motivo: dados.status === STATUS.RECUSADA ? dados.motivoRecusa || null : null,
       lojaId: aprovado ? dados.lojaId || null : null,
       nomeDaLoja: dados.name || null,
@@ -387,6 +402,31 @@ export class CadastroDeLoja {
       enviadoEm: paraIso(dados.enviadoEm),
       aprovadoEm: paraIso(dados.aprovadoEm),
     };
+  }
+
+  // A loja excluida do dono que hoje nao tem loja nenhuma ({ lojaId, nome }), ou null. Vale a marca
+  // lojaExcluida no Users do dono (gravada pela exclusao desde a B57-23) ou, para as lojas excluidas
+  // antes, o dono nas contas da copia em lojasExcluidas (a copia expira em 30 dias). Os Users da conta
+  // sao o Users/{uid} (cadastro pelo servidor) e os de userAuthId = uid (cadastro antigo).
+  async lojaExcluidaDoDono(uid) {
+    const colecao = this.firestore.collection('Users');
+    const [proprio, daConta] = await Promise.all([
+      colecao.doc(uid).get(),
+      colecao.where('userAuthId', '==', uid).limit(5).get(),
+    ]);
+    const usuarios = new Map();
+    [proprio, ...daConta.docs].filter((usuario) => usuario.exists).forEach((usuario) => usuarios.set(usuario.ref.path, usuario));
+    for (const usuario of usuarios.values()) {
+      const lojas = await this.firestore.collection('estabelecimentos').where('userReference', '==', usuario.ref).limit(1).get();
+      if (!lojas.empty) return null;
+    }
+    const marcado = [...usuarios.values()].map((usuario) => usuario.data()?.lojaExcluida).find((marca) => marca?.lojaId);
+    if (marcado) return { lojaId: marcado.lojaId, nome: marcado.nome || null };
+    const copias = await this.firestore.collection('lojasExcluidas').where('situacao', '==', 'excluida')
+      .select('lojaId', 'nome', 'contas').limit(1000).get();
+    const copia = copias.docs.find((documento) => (documento.data()?.contas || [])
+      .some((conta) => conta?.uid === uid && conta?.papel === 'dono'));
+    return copia ? { lojaId: copia.data().lojaId || null, nome: copia.data().nome || null } : null;
   }
 
   // Logo e fachada do cadastro: so o dono, so na propria loja e so antes da decisao.

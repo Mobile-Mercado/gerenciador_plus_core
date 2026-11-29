@@ -115,6 +115,20 @@ const sugestoesClientesSchema = z.object({
   cursor: z.string().min(1).max(400).optional(),
 });
 
+// Cadastro de fotos (cola B57-23 e B57-23a).
+const codigoDoBancoSchema = z.object({ codigo: z.string().regex(/^\d{8,14}$/) });
+const lojaDaTrocaSchema = z.string().trim().min(1).max(120).regex(/^[^/]+$/);
+const trocaDoBancoSchema = z.object({ codigo: codigoDoBancoSchema.shape.codigo, lojaDaTroca: lojaDaTrocaSchema });
+const filtrosDoBancoSchema = z.object({
+  lojaId: z.string().max(120).optional().default(''),
+  venda: z.coerce.number().int().refine((valor) => valor === 1 || valor === 2).catch(1).default(1),
+  busca: z.string().max(200).optional().default(''),
+  cursor: z.string().regex(/^\d{1,7}$/).optional(),
+});
+const adicionarAoBancoSchema = z.object({
+  itens: z.array(z.object({ codigo: codigoDoBancoSchema.shape.codigo, caminho: z.string().min(1).max(500).optional() }).strict()).min(1).max(20),
+}).strict();
+
 // Cola B57-13k, item 34: nomes dos blocos da Home no registro do "So na {loja}".
 const NOMES_DOS_BLOCOS_DA_HOME = Object.freeze({ topo: 'Topo', meio: 'Meio', fim: 'Fim' });
 
@@ -123,8 +137,59 @@ export function createAdminRoutes({
   manageImplantationPipelines, jornadaDeEntrada = null, entregaDaLoja = null, appDoClienteDaLoja = null,
   formasDePagamento = null, instalacoesDosApps = null, conjuntosDeIcones = null, iconesComIa = null, aparenciaDaLoja = null,
   aparenciaDaHome = null, bannersNoAdmin = null, alertasDoAdmin = null, integradorDaLoja = null, sessoesWeb = null,
+  bancoDeFotos = null,
 }) {
   const router = Router();
+
+  // ===== Cadastro de fotos (cola B57-23, item 1, e B57-23a, itens 1 e 2) =====
+  // Abas "Adicionadas por lojistas (fora do banco)" e "Atualizacoes dos lojistas". Leitura paginada
+  // sobre a varredura guardada em memoria (BancoDeFotos.js); toda gravacao entra no adminAuditLogs.
+  if (bancoDeFotos) {
+    router.get('/banco-de-fotos/fora', asyncHandler(async (request, response) => {
+      response.json({ data: await bancoDeFotos.fora(filtrosDoBancoSchema.parse(request.query)) });
+    }));
+    router.get('/banco-de-fotos/atualizacoes', asyncHandler(async (request, response) => {
+      response.json({ data: await bancoDeFotos.atualizacoes(filtrosDoBancoSchema.parse(request.query)) });
+    }));
+    router.get('/banco-de-fotos/arquivo', asyncHandler(async (request, response) => {
+      const { caminho } = z.object({ caminho: z.string().min(1).max(500) }).parse(request.query);
+      const { conteudo, contentType } = await bancoDeFotos.arquivo(caminho);
+      response.set('Content-Type', contentType);
+      response.set('Cache-Control', 'private, max-age=300');
+      response.send(conteudo);
+    }));
+    // Cola B57-28, item 10: monta a lista pronta agora (logo depois da publicacao, ou quando quiser).
+    router.post('/banco-de-fotos/montar', asyncHandler(async (request, response) => {
+      const resultado = await bancoDeFotos.montarLista(`admin:${request.auth?.uid || ''}`);
+      response.locals.auditoria = { acao: 'banco_de_fotos_montar', totais: resultado.totais, ms: resultado.ms };
+      response.json({ data: resultado });
+    }));
+    router.post('/banco-de-fotos/fora/adicionar', asyncHandler(async (request, response) => {
+      const { itens } = adicionarAoBancoSchema.parse(request.body ?? {});
+      const resultado = await bancoDeFotos.adicionar(itens, atorDe(request));
+      response.locals.auditoria = { acao: 'banco_de_fotos_adicionar', adicionadas: resultado.adicionadas, naoGravadas: resultado.naoGravadas };
+      response.json({ data: resultado });
+    }));
+    router.post('/banco-de-fotos/foto/:codigo', corpoDeImagem, asyncHandler(async (request, response) => {
+      const { codigo } = codigoDoBancoSchema.parse(request.params);
+      const lojaId = lojaDaTrocaSchema.optional().catch(undefined).parse(request.query.lojaId) || null;
+      const resultado = await bancoDeFotos.enviarFoto({ codigo, lojaId, conteudo: request.body }, atorDe(request));
+      response.locals.auditoria = { acao: 'banco_de_fotos_enviar_foto', codigo, lojaId, anterior: resultado.anterior || null };
+      response.json({ data: resultado });
+    }));
+    router.post('/banco-de-fotos/atualizacoes/:codigo/:lojaDaTroca/trocar', asyncHandler(async (request, response) => {
+      const { codigo, lojaDaTroca } = trocaDoBancoSchema.parse(request.params);
+      response.locals.lojasAlvo = [lojaDaTroca];
+      const resultado = await bancoDeFotos.trocar({ codigo, lojaId: lojaDaTroca }, atorDe(request));
+      response.locals.auditoria = { acao: 'banco_de_fotos_trocar', codigo, anterior: resultado.anterior };
+      response.json({ data: resultado });
+    }));
+    router.post('/banco-de-fotos/atualizacoes/:codigo/:lojaDaTroca/manter', asyncHandler(async (request, response) => {
+      const { codigo, lojaDaTroca } = trocaDoBancoSchema.parse(request.params);
+      response.locals.auditoria = { acao: 'banco_de_fotos_manter', codigo, loja: lojaDaTroca };
+      response.json({ data: await bancoDeFotos.manter({ codigo, lojaId: lojaDaTroca }, atorDe(request)) });
+    }));
+  }
 
   // ===== Integrador da loja (cola 65, item 4.11; contrato D:erramentas-integradorcontrato-4.11-4.6.md) =====
   // "Trocar o computador do integrador": libera o proximo computador que abrir o integrador da loja

@@ -102,10 +102,14 @@ test('B57-20 2b e 2f: so os documentos da loja saem; a outra loja (loja-10) e o 
   assert.equal(resultado.excluida, true);
   assert.equal([...banco.docs.keys()].filter(daLoja1).length, 0, 'nada da loja-1 sobra');
   const depois = new Map([...banco.docs.entries()].filter(([caminho]) => !daCopia(caminho)).map(([c]) => [c, banco.dados(c)]));
+  // Cola B57-23, item 2: o Users do dono (userReference da loja) ganha so a marca lojaExcluida.
+  const { lojaExcluida, ...donoSemMarca } = depois.get('Users/uid-dono');
+  assert.deepEqual(lojaExcluida, { lojaId: 'loja-1', nome: 'Mercearia do Lucas', excluidaEm: lojaExcluida.excluidaEm });
+  depois.set('Users/uid-dono', donoSemMarca);
   assert.deepEqual([...depois.keys()].sort(), [...antes.keys()].sort());
   antes.forEach((valor, caminho) => assert.deepEqual(depois.get(caminho), valor, caminho));
-  // Nenhuma escrita fora da loja-1 e da copia.
-  const fora = banco.escritas.filter(({ caminho }) => !daLoja1(caminho) && !daCopia(caminho));
+  // Nenhuma escrita fora da loja-1, da copia e da marca no Users do dono.
+  const fora = banco.escritas.filter(({ caminho }) => !daLoja1(caminho) && !daCopia(caminho) && caminho !== 'Users/uid-dono');
   assert.deepEqual(fora, []);
 });
 

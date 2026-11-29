@@ -37,6 +37,7 @@ import { createSessaoWebGuard } from './http/middlewares/sessaoWeb.js';
 import { createSessoesWebRoutes } from './http/routes/sessoesWebRoutes.js';
 import { createRetornoDavRoutes } from './http/routes/retornoDavRoutes.js';
 import { createIntegradorRoutes } from './http/routes/integradorRoutes.js';
+import { createInternoRoutes } from './http/routes/internoRoutes.js';
 
 export function createApp({
   generateAiResponseUseCase,
@@ -91,6 +92,8 @@ export function createApp({
   retornoDav = null,
   alteradosHoje = null,
   linhaDoMes = null,
+  bancoDeFotos = null,
+  conferirAgenda = null,
 }) {
   const app = express();
   // Barreira de escrita por chave de permissao, com cache por token.
@@ -131,6 +134,8 @@ export function createApp({
   });
 
   app.use('/health', createHealthRoutes());
+  // Cola B57-28, item 10: rotas da agenda (Cloud Scheduler com token OIDC; sem configuracao, 404).
+  app.use('/interno', createInternoRoutes({ bancoDeFotos, conferirAgenda }));
   // Sem token de proposito: a pagina do entregador e aberta por link. Ver o comentario
   // no topo de deliveryRoutes.js antes de mexer.
   app.use('/api/entrega', createDeliveryRoutes({ deliveryByCodeUseCase }));
@@ -350,6 +355,7 @@ export function createApp({
       alertasDoAdmin,
       integradorDaLoja,
       sessoesWeb,
+      bancoDeFotos,
     }),
   );
 

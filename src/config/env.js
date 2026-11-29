@@ -86,6 +86,11 @@ export const env = Object.freeze({
   APPLE_ISSUER_ID: process.env.APPLE_ISSUER_ID || '',
   APPLE_KEY_ID: process.env.APPLE_KEY_ID || '',
   APPLE_RELATORIOS_SEGREDO: process.env.APPLE_RELATORIOS_SEGREDO || 'APPLE_RELATORIOS_LEITURA_P8',
+  // Cadastro de fotos (cola B57-28, item 10): agenda que remonta a lista das abas. O Cloud Scheduler chama
+  // POST /interno/banco-de-fotos/montar com um token OIDC desta conta de servico e deste publico (a URL
+  // do Core). Sem as duas, a rota fica desligada (404) e a lista se monta pelo Admin.
+  BANCO_DE_FOTOS_AGENDA_CONTA: process.env.BANCO_DE_FOTOS_AGENDA_CONTA || '',
+  BANCO_DE_FOTOS_AGENDA_PUBLICO: process.env.BANCO_DE_FOTOS_AGENDA_PUBLICO || '',
 });
 
 export function isProduction() {
