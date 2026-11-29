@@ -1,5 +1,5 @@
 // Firestore em memoria para os testes dos casos de uso do catalogo e do Admin. Cobre so o
-// que eles usam: doc, collection, collectionGroup, where (== e array-contains), orderBy,
+// que eles usam: doc, collection, collectionGroup, where (==, array-contains e in), orderBy,
 // startAfter (snapshot), limit, select, count, getAll, batch, create, set (com merge),
 // update (com caminho pontuado) e delete, mais as sentinelas serverTimestamp, delete e increment.
 // Referencia de documento gravada como campo (userReference) fica como referencia e o == compara
@@ -140,6 +140,11 @@ class Query {
         const atual = lerCampo(dados, campo);
         if (operador === '==') return ehReferencia(valor) ? ehReferencia(atual) && atual.path === valor.path : atual === valor;
         if (operador === 'array-contains') return Array.isArray(atual) && atual.includes(valor);
+        // Cadastro de fotos (cola B57-23): codbar "in" ate 30 valores, como o Firestore.
+        if (operador === 'in') {
+          if (!Array.isArray(valor) || valor.length === 0 || valor.length > 30) throw new Error('in aceita de 1 a 30 valores');
+          return valor.includes(atual);
+        }
         // Intervalo de datas, como o Firestore: documento sem o campo fica de fora.
         if (operador === '>' && typeof valor === 'string') return typeof atual === 'string' && atual > valor;
         if (operador === '>=' || operador === '<' || operador === '>') {

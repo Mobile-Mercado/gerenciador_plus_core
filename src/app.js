@@ -91,6 +91,7 @@ export function createApp({
   retornoDav = null,
   alteradosHoje = null,
   linhaDoMes = null,
+  bancoDeFotos = null,
 }) {
   const app = express();
   // Barreira de escrita por chave de permissao, com cache por token.
@@ -350,6 +351,7 @@ export function createApp({
       alertasDoAdmin,
       integradorDaLoja,
       sessoesWeb,
+      bancoDeFotos,
     }),
   );
 
