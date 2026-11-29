@@ -14,6 +14,10 @@ rules_version = '2';
 // categorias) com leitura publica e sem gravacao pelo app nem pelo painel. So o servidor grava
 // (Core, pelo Admin SDK, que nao passa por esta regra). A regra geral deixa de valer para a
 // gravacao nessa pasta, porque no Storage basta uma regra liberar.
+// B57-23, item 3 (aprovado pelo Thay): produtosForaDoBanco/ (as fotos dos produtos das lojas
+// excluidas, guardadas fora do banco) so o servidor grava (Core, pelo Admin SDK) e so o Admin da
+// plataforma le, pelo mesmo teste da regra do Firestore (usersAdmin/{uid}.isAdmin == true). A
+// regra geral deixa de valer para essa pasta, na leitura e na gravacao.
 service firebase.storage {
   match /b/{bucket}/o {
 
@@ -52,11 +56,20 @@ service firebase.storage {
       allow write: if false;
     }
 
+    // Fotos dos produtos das lojas excluidas fora do banco (B57-23, item 3): so o Admin da
+    // plataforma le; ninguem grava pelo app ou pelo painel.
+    match /produtosForaDoBanco/{resto=**} {
+      allow read: if request.auth != null
+        && firestore.get(/databases/(default)/documents/usersAdmin/$(request.auth.uid)).data.get('isAdmin', false) == true;
+      allow write: if false;
+    }
+
     // Regra geral para outros arquivos, fora da pasta dos cupons fiscais. Era /{allPaths=**}; o
     // curinga recursivo e um caminho (sem texto para comparar), entao a primeira parte vem a parte.
     match /{pasta}/{resto=**} {
-      allow read: if pasta != 'cuponsFiscais';
-      allow write: if request.auth != null && pasta != 'cuponsFiscais' && pasta != 'conjuntosIcones';
+      allow read: if pasta != 'cuponsFiscais' && pasta != 'produtosForaDoBanco';
+      allow write: if request.auth != null && pasta != 'cuponsFiscais' && pasta != 'conjuntosIcones'
+        && pasta != 'produtosForaDoBanco';
     }
   }
 }

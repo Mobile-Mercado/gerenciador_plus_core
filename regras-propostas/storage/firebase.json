@@ -3,6 +3,8 @@
     "rules": "storage.rules"
   },
   "emulators": {
-    "storage": { "port": 9199 }
+    "storage": { "port": 9199 },
+    "firestore": { "port": 8188 },
+    "ui": { "enabled": false }
   }
 }

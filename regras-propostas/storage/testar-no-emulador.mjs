@@ -1,11 +1,13 @@
 // Proposta da regra do Storage (cola RP-15, item 3): fotos de cupom fiscal em cuponsFiscais/{uid}/.
 // Roda so no emulador do Storage, com projeto demo-* e esta pasta como configuracao:
 //
-//   npx firebase-tools@15.30.0 emulators:exec --only storage --project demo-regras \
+//   npx firebase-tools@15.30.0 emulators:exec --only storage,firestore --project demo-regras \
 //     --config regras-propostas/storage/firebase.json "node regras-propostas/storage/testar-no-emulador.mjs"
 //
 // O firebase-tools 15 pede Java 21. O SDK web vem de ../web_gerenciador_plus/node_modules
-// (FIREBASE_WEB_SDK_DIR muda).
+// (FIREBASE_WEB_SDK_DIR muda) e o firebase-admin de ../gerenciador_plus_core/node_modules
+// (FIREBASE_ADMIN_SDK_DIR muda), que grava como o servidor, sem passar pela regra. O emulador
+// do Firestore entra porque a regra de produtosForaDoBanco/ le usersAdmin/{uid} (B57-23, item 3).
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,13 +22,27 @@ const [hostname, porta] = HOST.replace(/^https?:\/\//, '').split(':');
 
 const web = createRequire(path.join(process.env.FIREBASE_WEB_SDK_DIR || path.resolve(raiz, '../web_gerenciador_plus'), 'package.json'));
 const { initializeApp, deleteApp } = web('firebase/app');
-const { getStorage, connectStorageEmulator, ref, uploadBytes, getMetadata, deleteObject } = web('firebase/storage');
+const { getStorage, connectStorageEmulator, ref, uploadBytes, getMetadata, getBytes, deleteObject } = web('firebase/storage');
 
 const BUCKET = `${PROJETO}.appspot.com`;
+
+// Servidor (Admin SDK): ignora as regras, como o Core.
+if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('Rode com o emulador do Firestore junto (--only storage,firestore).');
+const adminSdk = createRequire(path.join(process.env.FIREBASE_ADMIN_SDK_DIR || path.resolve(raiz, '../gerenciador_plus_core'), 'package.json'));
+const { initializeApp: iniciarServidor, deleteApp: fecharServidor } = adminSdk('firebase-admin/app');
+const { getFirestore: firestoreDoServidor } = adminSdk('firebase-admin/firestore');
+const { getStorage: storageDoServidor } = adminSdk('firebase-admin/storage');
+const servidor = iniciarServidor({ projectId: PROJETO, storageBucket: BUCKET }, 'servidor');
+await firestoreDoServidor(servidor).doc('usersAdmin/uid-admin').set({ isAdmin: true });
+await firestoreDoServidor(servidor).doc('usersAdmin/uid-ex-admin').set({ isAdmin: false });
+const FOTO_FORA = 'produtosForaDoBanco/loja-1/7891000100103/foto.webp';
+await storageDoServidor(servidor).bucket().file(FOTO_FORA).save(Buffer.alloc(1024, 7), { contentType: 'image/webp' });
 const TOKENS = {
   cliente: { sub: 'uid-cli', firebase: { sign_in_provider: 'phone' } },
   outro: { sub: 'uid-outro', firebase: { sign_in_provider: 'phone' } },
   lojista: { sub: 'uid-dono1', adminOf: 'loja-1' },
+  adminPlataforma: { sub: 'uid-admin', email: 'admin@demo.test' },
+  exAdmin: { sub: 'uid-ex-admin', email: 'ex-admin@demo.test' },
   semLogin: null,
 };
 const apps = new Map();
@@ -65,6 +81,20 @@ const CASOS = [
   ['loja grava imagem de produto', () => enviar('lojista', 'Products/p1/images/i1.jpg'), true],
   ['arquivo na raiz do bucket: loja grava', () => enviar('lojista', 'logo.png', { tipo: 'image/png' }), true],
   ['arquivo na raiz do bucket: sem login le', () => ler('semLogin', 'logo.png'), true],
+  // produtosForaDoBanco/ (B57-23, item 3): so o servidor grava; so o Admin da plataforma le.
+  ['Admin da plataforma le a foto fora do banco', () => ler('adminPlataforma', FOTO_FORA), true],
+  ['Admin da plataforma baixa a foto fora do banco', () => getBytes(ref(storage('adminPlataforma'), FOTO_FORA)), true],
+  ['conta com usersAdmin.isAdmin false le', () => ler('exAdmin', FOTO_FORA), false],
+  ['lojista le a foto fora do banco', () => ler('lojista', FOTO_FORA), false],
+  ['cliente le a foto fora do banco', () => ler('cliente', FOTO_FORA), false],
+  ['sem login le a foto fora do banco', () => ler('semLogin', FOTO_FORA), false],
+  ['Admin da plataforma grava na pasta', () => enviar('adminPlataforma', 'produtosForaDoBanco/loja-1/789/nova.webp', { tipo: 'image/webp' }), false],
+  ['Admin da plataforma sobrescreve a foto', () => enviar('adminPlataforma', FOTO_FORA, { tipo: 'image/webp' }), false],
+  ['lojista grava na pasta', () => enviar('lojista', 'produtosForaDoBanco/loja-1/789/nova.webp', { tipo: 'image/webp' }), false],
+  ['cliente grava na pasta', () => enviar('cliente', 'produtosForaDoBanco/loja-1/789/nova.webp', { tipo: 'image/webp' }), false],
+  ['sem login grava na pasta', () => enviar('semLogin', 'produtosForaDoBanco/loja-1/789/nova.webp', { tipo: 'image/webp' }), false],
+  ['Admin da plataforma apaga a foto', () => deleteObject(ref(storage('adminPlataforma'), FOTO_FORA)), false],
+  ['lojista apaga a foto', () => deleteObject(ref(storage('lojista'), FOTO_FORA)), false],
 ];
 
 let falhas = 0;
@@ -81,5 +111,6 @@ for (const [descricao, operacao, esperado] of CASOS) {
   console.log(`${ok ? 'ok  ' : 'FORA'} | ${descricao} | ${permitido ? 'permite' : 'NEGA'}`);
 }
 await Promise.all([...apps.values()].map(({ app }) => deleteApp(app)));
+await fecharServidor(servidor);
 console.log(`\n${CASOS.length} casos, ${falhas} fora do esperado.`);
 process.exitCode = falhas ? 1 : 0;
