@@ -84,3 +84,38 @@ test('Cola 102: o BFF nao le nem grava LinhaDoIntegrador', async () => {
     actor, mutation: { operation: 'set', options: { merge: true }, target: { kind: 'document', path: 'estabelecimentos/loja-1/LinhaDoIntegrador/2026-11' }, data: { segmentos: [] } },
   }), negado);
 });
+
+// Cola 104, item 3: estado agora para a faixa ("Sem arquivo do Linear desde HH:MM"), lido do controle
+// gravado pela funcao. Falha com o codigo de antes: a rota GET /agora e estadoAgora nao existiam.
+test('Cola 104: GET /api/integrador/agora devolve o estado da funcao e a hora do ultimo arquivo', async () => {
+  const controle = (dados) => new LinhaDoMes({
+    repositorio: new FirestoreLinhaDoMesRepository({ firestore: new FirestoreEmMemoria({ [`${L}/controle`]: dados }) }),
+    clock: () => AGORA,
+  });
+  const semArquivo = controle({ ultimaPassadaEm: d('2026-11-28T14:55:00Z'), estadoAgora: 'sem_arquivo', ultimoArquivoEm: d('2026-11-28T12:42:00Z') });
+  assert.deepEqual(await semArquivo.estadoAgora({ lojaId: 'loja-1' }), {
+    estado: 'sem_arquivo', desde: '2026-11-28T12:42:00.000Z', em: '2026-11-28T14:55:00.000Z',
+  });
+  // Normal ou parado: sem hora.
+  assert.equal((await controle({ ultimaPassadaEm: d('2026-11-28T14:55:00Z'), estadoAgora: 'normal', ultimoArquivoEm: d('2026-11-28T14:50:00Z') })
+    .estadoAgora({ lojaId: 'loja-1' })).desde, null);
+  // Passada de mais de 15 min atras nao vale.
+  assert.equal((await controle({ ultimaPassadaEm: d('2026-11-28T14:40:00Z'), estadoAgora: 'sem_arquivo', ultimoArquivoEm: d('2026-11-28T12:42:00Z') })
+    .estadoAgora({ lojaId: 'loja-1' })).estado, null);
+  const { requirePermission, accountForRequest } = createPermissionGuard({
+    accessRepository: { findAccountByClaims: async () => ({ hasEstablishment: true, establishmentId: 'loja-1', permissions: { isAdmin: true, keys: [] } }) },
+  });
+  const app = express();
+  app.use((request, _response, next) => { request.auth = { uid: 'uid-dono', exp: 9999999999 }; next(); });
+  app.use('/api/integrador', createIntegradorRoutes({ alteradosHoje: { contar: async () => ({}) }, linhaDoMes: semArquivo, requirePermission, accountForRequest }));
+  app.use(errorHandler);
+  const servidor = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+  try {
+    const r = await fetch(`http://127.0.0.1:${servidor.address().port}/api/integrador/agora`);
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json()).data.estado, 'sem_arquivo');
+  } finally {
+    servidor.closeAllConnections();
+    servidor.close();
+  }
+});

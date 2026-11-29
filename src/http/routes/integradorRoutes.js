@@ -10,6 +10,8 @@ import { asyncHandler } from '../middlewares/asyncHandler.js';
 //   tempo do mes (padrao: o mes atual de Sao Paulo).
 // - GET /alterados-hoje?dia=aaaa-mm-dd (Cola 103, item 2): o mesmo numero para um dia passado (lista
 //   "Hoje" e cabecalho de cada dia nos Logs). Sem o dia: hoje.
+// - GET /agora (Cola 104, item 3): { estado, desde, em }, o estado agora gravado pela funcao da linha;
+//   com "sem_arquivo", `desde` e a hora do ultimo arquivo do Linear (faixa "Sem arquivo do Linear desde").
 const diaSchema = z.object({ dia: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 const mesSchema = z.object({ mes: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() });
 
@@ -27,6 +29,11 @@ export function createIntegradorRoutes({ alteradosHoje, linhaDoMes = null, requi
       const { mes } = mesSchema.parse(request.query ?? {});
       const conta = await accountForRequest(request);
       response.json({ data: await linhaDoMes.ler({ lojaId: conta.establishmentId, mes: mes ?? null }) });
+    }));
+
+    router.get('/agora', requirePermission('logs.view'), asyncHandler(async (request, response) => {
+      const conta = await accountForRequest(request);
+      response.json({ data: await linhaDoMes.estadoAgora({ lojaId: conta.establishmentId }) });
     }));
   }
 

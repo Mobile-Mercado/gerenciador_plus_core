@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   ESTADOS, limitesDoMes, mesDe, pintar, pinturasDaPassada, pinturasDosLogs, porMes, registrarLinhaDaLoja, substituir,
+  alertaSemArquivoEm, horaDoArquivo, semArquivoPelosArquivos,
 } = require('./linhaDoIntegrador');
 
 // Cola 102, itens 4 a 6: linha do tempo do mes do integrador, guardada pela funcao agendada
@@ -63,14 +64,43 @@ test('Cola 102: integrador parado = sem sinal ha mais de 10 min, relogio desliga
   assert.deepEqual(antigo.pinturas, [{ estado: 'parado', de: AGORA - H, ate: AGORA }]);
 });
 
-test('Cola 102: sem arquivo do Linear = integrador lendo e nenhuma carga ha mais de 12 h, desde a ultima carga', () => {
-  const status = { lastSeenAt: new Date(AGORA - MIN), lastReadFinishedAt: new Date(AGORA - 2 * MIN), readClockOn: true };
-  const base = { agora: AGORA, inicio: AGORA - 5 * MIN, comeco: AGORA - 20 * 24 * H, status };
-  // Noite comum (10 h 30 sem arquivo): normal.
-  assert.equal(pinturasDaPassada({ ...base, ultimaCargaEm: AGORA - 10.5 * H }).estado, 'normal');
-  const semArquivo = pinturasDaPassada({ ...base, ultimaCargaEm: AGORA - 3 * 24 * H });
-  assert.equal(semArquivo.estado, 'sem_arquivo');
-  assert.deepEqual(semArquivo.pinturas[0], { estado: 'sem_arquivo', de: AGORA - 3 * 24 * H, ate: AGORA });
+// Cola 104, itens 1 e 6: "sem arquivo" quando somam 2 h sem arquivo do Linear, contando so de 07:00 a
+// 21:00 de Sao Paulo, desde a hora do ultimo arquivo. Cada teste falha com o codigo de antes (12 h corridas).
+const sp = (diaHora) => t(`${diaHora}:00-03:00`); // hora de Sao Paulo
+const LENDO = (agora) => ({ lastSeenAt: new Date(agora - MIN), lastReadFinishedAt: new Date(agora - 2 * MIN), readClockOn: true });
+const passadaEm = (agora, ultimo) => pinturasDaPassada({ agora, inicio: agora - 5 * MIN, comeco: agora - 20 * 24 * H, status: LENDO(agora), ultimaCargaEm: ultimo });
+
+test('Cola 104: a parada as 13:42 de 28/11 vira alerta as 15:42, com o amarelo desde 13:42', () => {
+  const ultimo = sp('2026-11-28T13:42');
+  assert.equal(passadaEm(sp('2026-11-28T15:41'), ultimo).estado, 'normal');
+  const alerta = passadaEm(sp('2026-11-28T15:42'), ultimo);
+  assert.equal(alerta.estado, 'sem_arquivo');
+  assert.deepEqual(alerta.pinturas[0], { estado: 'sem_arquivo', de: ultimo, ate: sp('2026-11-28T15:42') });
+});
+
+test('Cola 104: uma parada as 22:00 vira alerta as 09:00 do dia seguinte', () => {
+  const ultimo = sp('2026-11-27T22:00');
+  assert.equal(passadaEm(sp('2026-11-28T08:59'), ultimo).estado, 'normal');
+  const alerta = passadaEm(sp('2026-11-28T09:00'), ultimo);
+  assert.equal(alerta.estado, 'sem_arquivo');
+  assert.equal(alerta.pinturas[0].de, ultimo);
+  // A noite nao conta: 20:00 vira alerta as 08:00 (1 h antes das 21:00 e 1 h depois das 07:00).
+  assert.equal(passadaEm(sp('2026-11-28T08:00'), sp('2026-11-27T20:00')).estado, 'sem_arquivo');
+  assert.equal(passadaEm(sp('2026-11-28T07:59'), sp('2026-11-27T20:00')).estado, 'normal');
+});
+
+test('Cola 104: uma pausa de 1h15 a partir das 07:00 nao vira alerta', () => {
+  // Ultimo arquivo as 07:00, o seguinte as 08:15: nas passadas ate 08:15 fica normal.
+  assert.equal(passadaEm(sp('2026-11-28T08:15'), sp('2026-11-28T07:00')).estado, 'normal');
+  // O alerta seria so as 09:00.
+  assert.equal(alertaSemArquivoEm(sp('2026-11-28T07:00')), sp('2026-11-28T09:00'));
+  // Pelos arquivos (regravacao): 07:00 e 08:15 seguidos nao pintam amarelo.
+  const arquivo = (diaHora) => ({ fileName: `PARCIAL${diaHora.slice(8, 10)}${diaHora.slice(5, 7)}${diaHora.slice(0, 4)}${diaHora.slice(11, 13)}${diaHora.slice(14, 16)}00.txt`, receivedAt: new Date(sp(diaHora) + 2 * MIN) });
+  assert.deepEqual(semArquivoPelosArquivos([arquivo('2026-11-28T07:00'), arquivo('2026-11-28T08:15')], sp('2026-11-28T08:20')).pinturas, []);
+  // A hora do arquivo e a do nome (Sao Paulo), nunca depois da chegada.
+  assert.equal(horaDoArquivo(arquivo('2026-11-28T13:42')), sp('2026-11-28T13:42'));
+  assert.equal(horaDoArquivo({ receivedAt: new Date(sp('2026-11-28T13:43')) }), sp('2026-11-28T13:43'));
+  assert.equal(horaDoArquivo({ fileName: 'X29112026134200.txt', receivedAt: new Date(sp('2026-11-28T13:43')) }), sp('2026-11-28T13:43'));
 });
 
 test('Cola 102 (continuacao, item 1): preenchimento pelas cargas = normal entre leituras com ate 12 h; lacuna maior fica sem trecho', () => {
@@ -108,7 +138,7 @@ test('Cola 102: primeira passada grava a linha por mes, sem apagar nada, e a loj
   const banco = new FirestoreEmMemoria({
     [`${L}/IntegrationStatus/current`]: { lastSeenAt: new Date(AGORA - MIN), lastReadFinishedAt: new Date(AGORA - 2 * MIN), readClockOn: true },
     [`${L}/IntegrationLogs/c1`]: { startedAt: new Date(AGORA - 30 * H), receivedAt: new Date(AGORA - 30 * H + MIN) },
-    [`${L}/IntegrationLogs/c2`]: { startedAt: new Date(AGORA - 2 * H), receivedAt: new Date(AGORA - 2 * H + MIN) },
+    [`${L}/IntegrationLogs/c2`]: { startedAt: new Date(AGORA - 90 * MIN), receivedAt: new Date(AGORA - 90 * MIN + MIN) },
     'estabelecimentos/loja-velha/IntegrationStatus/current': { lastSeenAt: new Date(AGORA - 40 * 24 * H) },
   });
   const quando = (ms) => new Date(ms);
@@ -118,7 +148,7 @@ test('Cola 102: primeira passada grava a linha por mes, sem apagar nada, e a loj
   const mes = banco.docs.get(`${L}/LinhaDoIntegrador/2026-11`);
   // 28 h entre as leituras: sem trecho; da ultima leitura ate agora: normal.
   assert.deepEqual(mes.segmentos.map((s) => [s.estado, s.de.toISOString(), s.ate.toISOString()]), [
-    ['normal', new Date(AGORA - 2 * H).toISOString(), new Date(AGORA).toISOString()],
+    ['normal', new Date(AGORA - 90 * MIN).toISOString(), new Date(AGORA).toISOString()],
   ]);
   const controle = banco.docs.get(`${L}/LinhaDoIntegrador/controle`);
   assert.equal(controle.estadoAgora, 'normal');
@@ -171,13 +201,15 @@ test('Cola 102 (continuacao, itens 1 e 2): loja da versao 1 e regravada so antes
   const segmentos = banco.docs.get(`${L}/LinhaDoIntegrador/2026-11`).segmentos
     .map((s) => [s.estado, s.de.toISOString().slice(5, 16), s.ate.toISOString().slice(5, 16)]);
   assert.deepEqual(segmentos, [
-    // 16/11 12:00 a 13:30: normal pela regra (8 h entre leituras); o provado parado passa por cima do resto.
-    ['normal', '11-16T12:00', '11-16T13:30'],
+    // 16/11 12:00 a 13:30: lido (8 h entre leituras) e, pela regra das 2 h (Cola 104), sem arquivo; o
+    // provado parado passa por cima do resto.
+    ['sem_arquivo', '11-16T12:00', '11-16T13:30'],
     ['parado', '11-16T13:30', '11-18T14:17'],
     // Provado sem arquivo; 16/11 20:00 a 28/11 14:30 nao tem leitura com ate 12 h fora dele: sem trecho.
     ['sem_arquivo', '11-21T23:36', '11-28T14:26'],
-    // 14:30 a 19:40 (5 h 10) e 19:40 ao fim: normal; depois do FIM, o que a passada ja tinha gravado.
-    ['normal', '11-28T14:30', '11-28T20:00'],
+    // 14:30 a 19:40 (5 h 10 de dia): sem arquivo; 19:40 ao fim: normal.
+    ['sem_arquivo', '11-28T14:30', '11-28T19:40'],
+    ['normal', '11-28T19:40', '11-28T20:00'],
   ]);
   const controle = banco.docs.get(`${L}/LinhaDoIntegrador/controle`);
   assert.equal(controle.preenchidoPelosLogs.versao, 2);
@@ -186,7 +218,7 @@ test('Cola 102 (continuacao, itens 1 e 2): loja da versao 1 e regravada so antes
   // A passada seguinte nao refaz de novo.
   const leituras = banco.leituras;
   await registrarLinhaDaLoja({ db: banco, lojaId: 'loja-1', agora: agora + 5 * MIN, quando });
-  assert.deepEqual(banco.docs.get(`${L}/LinhaDoIntegrador/2026-11`).segmentos.slice(0, 3).map((s) => s.estado), ['normal', 'parado', 'sem_arquivo']);
+  assert.deepEqual(banco.docs.get(`${L}/LinhaDoIntegrador/2026-11`).segmentos.slice(0, 3).map((s) => s.estado), ['sem_arquivo', 'parado', 'sem_arquivo']);
   assert.ok(banco.leituras - leituras < 10);
 });
 
@@ -201,4 +233,84 @@ test('Cola 102: funcao propria a cada 5 min, fora da importacao, que nao apaga n
   const gravacoes = modulo.match(/\.collection\(([A-Z_]+|'[^']+')\)\.doc\([^)]*\)\.set\(|tx\.set\(/g) || [];
   assert.ok(gravacoes.length >= 2);
   assert.doesNotMatch(modulo, /IntegrationStatus'\)\.doc\('current'\)\.(set|update)|IntegrationLogs'\)[^;]*\.(set|update|add)\(/);
+});
+
+// Cola 104, itens 2, 4 e 6: novembro regravado pela regra das 2 h, uma vez, so por cima do que esta
+// normal, sem sobrescrever trecho provado e sem apagar nada. Falha com o codigo de antes (nao regravava).
+test('Cola 104: regravacao pela regra das 2 h nao sobrescreve trecho provado nem o sem registro', async () => {
+  const { FirestoreEmMemoria } = await import('../test/apoio/firestoreEmMemoria.js');
+  const L = 'estabelecimentos/loja-1';
+  const d = (diaHora) => new Date(sp(diaHora));
+  const agora = sp('2026-11-28T16:00');
+  const arquivo = (diaHora) => ({
+    fileName: `PARCIAL${diaHora.slice(8, 10)}${diaHora.slice(5, 7)}${diaHora.slice(0, 4)}${diaHora.slice(11, 13)}${diaHora.slice(14, 16)}00.txt`,
+    startedAt: new Date(sp(diaHora) + MIN), receivedAt: new Date(sp(diaHora) + 2 * MIN),
+  });
+  const serie = (de, ate) => {
+    const lista = [];
+    for (let ms = sp(de); ms <= sp(ate); ms += 30 * MIN) lista.push(new Date(ms - 3 * H).toISOString().slice(0, 16));
+    return lista;
+  };
+  const banco = new FirestoreEmMemoria({
+    [`${L}/IntegrationStatus/current`]: LENDO(agora),
+    // 26/11: a cada 30 min de 07:00 a 10:00 e nada ate 27/11 07:00 (lacuna dentro do provado parado);
+    // 27/11: 07:00 a 08:00, 12:00 a 14:00 (08:00 a 12:00 sem arquivo) e nada ate 28/11 07:30 (cai no sem
+    // registro); 28/11: 07:30 a 13:30 e 13:42, e mais nada (alerta as 15:42).
+    ...Object.fromEntries([
+      ...serie('2026-11-26T07:00', '2026-11-26T10:00'), ...serie('2026-11-27T07:00', '2026-11-27T08:00'),
+      ...serie('2026-11-27T12:00', '2026-11-27T14:00'), ...serie('2026-11-28T07:30', '2026-11-28T13:30'), '2026-11-28T13:42',
+    ].map((diaHora, n) => [`${L}/IntegrationLogs/a${n}`, arquivo(diaHora)])),
+    [`${L}/LinhaDoIntegrador/2026-11`]: {
+      mes: '2026-11',
+      segmentos: [
+        { estado: 'normal', de: d('2026-11-26T08:00'), ate: d('2026-11-26T10:00') },
+        { estado: 'parado', de: d('2026-11-26T10:00'), ate: d('2026-11-27T07:00') },
+        { estado: 'normal', de: d('2026-11-27T07:00'), ate: d('2026-11-27T14:00') },
+        // 27/11 14:00 a 28/11 08:00: sem registro (fica sem trecho).
+        { estado: 'normal', de: d('2026-11-28T08:00'), ate: new Date(agora - 5 * MIN) },
+      ],
+    },
+    [`${L}/LinhaDoIntegrador/controle`]: {
+      comecouEm: d('2026-11-26T08:00'),
+      ultimaPassadaEm: new Date(agora - 5 * MIN),
+      preenchidoPelosLogs: { cargas: 6, ate: d('2026-11-26T09:00'), versao: 2 },
+      trechosProvados: [{ estado: 'parado', de: d('2026-11-26T10:00'), ate: d('2026-11-27T07:00'), origem: 'Cola 87' }],
+    },
+  });
+  const quando = (ms) => new Date(ms);
+  const antes = banco.docs.size;
+  const feito = await registrarLinhaDaLoja({ db: banco, lojaId: 'loja-1', agora, quando });
+  assert.equal(feito.estado, 'sem_arquivo');
+  const segmentos = () => banco.docs.get(`${L}/LinhaDoIntegrador/2026-11`).segmentos
+    .map((s) => [s.estado, new Date(s.de.getTime() - 3 * H).toISOString().slice(5, 16), new Date(s.ate.getTime() - 3 * H).toISOString().slice(5, 16)]);
+  assert.deepEqual(segmentos(), [
+    ['normal', '11-26T08:00', '11-26T10:00'],
+    // Provado: a lacuna de 16:55 em diante nao pinta por cima.
+    ['parado', '11-26T10:00', '11-27T07:00'],
+    ['normal', '11-27T07:00', '11-27T08:00'],
+    // 08:00 a 12:00 de 27/11 (4 h de dia): sem arquivo; depois, ate 14:00, o que ja era normal. De 14:00
+    // a 28/11 08:00 fica sem trecho (sem registro), mesmo sem arquivo.
+    ['sem_arquivo', '11-27T08:00', '11-27T12:00'],
+    ['normal', '11-27T12:00', '11-27T14:00'],
+    ['normal', '11-28T08:00', '11-28T13:42'],
+    // 13:42 em diante: sem arquivo (alerta as 15:42), comecando na hora do ultimo arquivo.
+    ['sem_arquivo', '11-28T13:42', '11-28T16:00'],
+  ].reduce((saida, s) => {
+    const ultimo = saida[saida.length - 1];
+    if (ultimo && ultimo[0] === s[0] && ultimo[2] === s[1]) ultimo[2] = s[2]; else saida.push([...s]);
+    return saida;
+  }, []));
+  const controle = banco.docs.get(`${L}/LinhaDoIntegrador/controle`);
+  assert.equal(controle.semArquivoPelosLogs.regra, '2h_uteis_07_21');
+  assert.equal(controle.ultimoArquivoEm.getTime(), sp('2026-11-28T13:42'));
+  assert.equal(controle.trechosProvados.length, 1);
+  assert.equal(banco.docs.size, antes);
+  // Um trecho provado pintado depois (sem arquivo por cima do parado) tambem fica em toda passada.
+  controle.trechosProvados.push({ estado: 'normal', de: d('2026-11-28T14:00'), ate: d('2026-11-28T15:00'), origem: 'teste' });
+  await registrarLinhaDaLoja({ db: banco, lojaId: 'loja-1', agora: agora + 5 * MIN, quando });
+  const depois = segmentos();
+  assert.deepEqual(depois.slice(-3), [
+    ['sem_arquivo', '11-28T13:42', '11-28T14:00'], ['normal', '11-28T14:00', '11-28T15:00'], ['sem_arquivo', '11-28T15:00', '11-28T16:05'],
+  ]);
+  assert.deepEqual(depois.slice(0, 2), [['normal', '11-26T08:00', '11-26T10:00'], ['parado', '11-26T10:00', '11-27T07:00']]);
 });

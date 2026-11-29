@@ -15,9 +15,11 @@
 //   faixa), ou sinal com o relogio de leitura desligado (readClockOn false, 1.0.39), ou sinal sem
 //   leitura terminada ha mais de 15 min (lastReadFinishedAt; o relogio le a cada 5 min). Comeca no
 //   ultimo sinal (ou na ultima leitura) e vai ate agora.
-// - sem_arquivo ("Sem arquivo do Linear"): o integrador esta lendo, mas nenhuma carga chega ha mais
-//   de 12 h (ultima carga em IntegrationLogs, receivedAt). Comeca na ultima carga. A noite comum
-//   (ultimo parcial perto das 20:40, primeiro perto das 07:15, uns 10 h 30) fica normal.
+// - sem_arquivo ("Sem arquivo do Linear"): o integrador esta lendo, mas o Linear nao manda arquivo ha
+//   2 h, contando so os minutos entre 07:00 e 21:00 de Sao Paulo (Cola 104, item 1; antes eram 12 h
+//   corridas). Ex.: ultimo arquivo as 22:00 vira alerta as 09:00 do dia seguinte; as 13:42, as 15:42.
+//   Comeca na hora do ultimo arquivo (a hora do nome, DDMMAAAAHHMMSS, gravada pelo Linear; sem ela, a
+//   chegada da carga). A noite comum (ultimo perto das 20:40, primeiro perto das 07:15) fica normal.
 // - normal: o resto do tempo registrado.
 //
 // Primeira passada de cada loja (sem controle): preenche os ultimos 15 dias pelas cargas que ainda
@@ -29,7 +31,12 @@
 // errava nos dois casos; a loja ja gravada com ela e regravada (so antes do fim do preenchimento).
 //
 // Trechos provados (controle.trechosProvados: [{ estado, de, ate, origem }]), gravados a mao com a
-// origem (Cola 102, continuacao, item 2): pintados por cima de tudo no preenchimento.
+// origem (Cola 102, continuacao, item 2): pintados por cima de tudo no preenchimento e em cada passada.
+//
+// Regravacao pela regra das 2 h (Cola 104, item 4; controle.semArquivoPelosLogs): uma vez por loja,
+// pelas horas dos arquivos nas cargas dos ultimos 15 dias, pinta "sem arquivo" onde o Linear ficou 2 h
+// uteis sem mandar arquivo, so por cima do que ja esta "normal" (onde se sabe que o integrador lia;
+// "Sem registro" continua sem trecho) e com os trechos provados por cima. Nada e apagado.
 
 const ESTADOS = Object.freeze({ NORMAL: 'normal', SEM_ARQUIVO: 'sem_arquivo', PARADO: 'parado' });
 const PRIORIDADE = Object.freeze({ normal: 1, sem_arquivo: 2, parado: 3 });
@@ -39,7 +46,14 @@ const HORA = 60 * MINUTO;
 const DIA = 24 * HORA;
 const LIMITE_DO_SINAL_MS = 10 * MINUTO;
 const LIMITE_DA_LEITURA_MS = 15 * MINUTO;
+// Leituras seguidas com ate 12 h de intervalo = normal no preenchimento pelas cargas (Cola 102).
 const LIMITE_SEM_ARQUIVO_MS = 12 * HORA;
+// Cola 104: 2 h sem arquivo, contando so de 07:00 a 21:00 de Sao Paulo.
+const LIMITE_UTIL_SEM_ARQUIVO_MS = 2 * HORA;
+const ABRE_MS = 7 * HORA;
+const FECHA_MS = 21 * HORA;
+const REGRA_DO_ARQUIVO = '2h_uteis_07_21';
+const CARGAS_PARA_O_ULTIMO_ARQUIVO = 20;
 const DIAS_DOS_LOGS = 15;
 // Loja que nunca teve linha e esta sem sinal ha mais disto nao entra (integrador desinstalado).
 const SEM_SINAL_PARA_COMECAR_MS = 30 * DIA;
@@ -135,6 +149,53 @@ function porMes(pinturas) {
   return meses;
 }
 
+// Cola 104, item 1: instante em que um arquivo de `ultimo` vira "sem arquivo": quando somam 2 h sem
+// arquivo contando so os minutos entre 07:00 e 21:00 de Sao Paulo.
+function alertaSemArquivoEm(ultimo) {
+  let restante = LIMITE_UTIL_SEM_ARQUIVO_MS;
+  let cursor = ultimo;
+  for (let dias = 0; dias < 400; dias += 1) {
+    const meiaNoite = Math.floor((cursor - FUSO_MS) / DIA) * DIA + FUSO_MS;
+    const de = Math.max(cursor, meiaNoite + ABRE_MS);
+    const fecha = meiaNoite + FECHA_MS;
+    if (de < fecha) {
+      if (fecha - de >= restante) return de + restante;
+      restante -= fecha - de;
+    }
+    cursor = meiaNoite + DIA;
+  }
+  return cursor;
+}
+
+// Hora do arquivo de uma carga: a do nome (DDMMAAAAHHMMSS, hora de Sao Paulo, gravada pelo Linear),
+// nunca depois da chegada (leitura ou recebimento, o que vier antes); sem nome valido (ou nome de mais de 30 dias antes da chegada), a chegada.
+function horaDoArquivo(carga) {
+  const lida = [emMs(carga?.startedAt), emMs(carga?.receivedAt)].filter((ms) => ms !== null);
+  const chegada = lida.length ? Math.min(...lida) : null;
+  const m = /(\d{2})(\d{2})(\d{4})(\d{2})(\d{2})(\d{2})/.exec(typeof carga?.fileName === 'string' ? carga.fileName : '');
+  if (!m) return chegada;
+  const [dd, mm, aaaa, hh, mi, ss] = m.slice(1).map(Number);
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31 || hh > 23 || mi > 59 || ss > 59) return chegada;
+  const nome = Date.UTC(aaaa, mm - 1, dd, hh, mi, ss) + FUSO_MS;
+  if (chegada === null) return nome;
+  if (nome < chegada - 30 * DIA) return chegada;
+  return Math.min(nome, chegada);
+}
+
+// Cola 104, item 4: trechos "sem arquivo" pelas horas dos arquivos ate `ate` (entre um arquivo e o
+// seguinte, quando o seguinte veio depois do alerta; e do ultimo ate `ate`).
+function semArquivoPelosArquivos(cargas, ate) {
+  const horas = [...new Set(cargas.map(horaDoArquivo).filter((ms) => ms !== null && ms <= ate))].sort((a, b) => a - b);
+  const pinturas = [];
+  const seguidas = [...horas, ate];
+  for (let i = 1; i < seguidas.length; i += 1) {
+    if (alertaSemArquivoEm(seguidas[i - 1]) <= seguidas[i]) {
+      pinturas.push({ estado: ESTADOS.SEM_ARQUIVO, de: seguidas[i - 1], ate: seguidas[i] });
+    }
+  }
+  return { pinturas, arquivos: horas.length };
+}
+
 // Estado agora e as pinturas desta passada. `inicio`: fim da passada anterior (ou agora, na primeira);
 // `comeco`: comeco do registro da loja (nada e pintado antes dele).
 function pinturasDaPassada({ agora, inicio, comeco, status, ultimaCargaEm }) {
@@ -151,7 +212,8 @@ function pinturasDaPassada({ agora, inicio, comeco, status, ultimaCargaEm }) {
   }
   const pinturas = [];
   let estado = ESTADOS.NORMAL;
-  if (ultimaCargaEm === null || agora - ultimaCargaEm > LIMITE_SEM_ARQUIVO_MS) {
+  // `ultimaCargaEm`: hora do ultimo arquivo (horaDoArquivo).
+  if (ultimaCargaEm === null || agora >= alertaSemArquivoEm(ultimaCargaEm)) {
     estado = ESTADOS.SEM_ARQUIVO;
     const desde = ultimaCargaEm === null ? inicio : Math.min(ultimaCargaEm, inicio);
     pinturas.push({ estado, de: Math.max(desde, comeco), ate: agora });
@@ -195,10 +257,16 @@ function lerSegmentos(dados) {
 // sobrepoem).
 // `refazerAntesDe`: o que estava gravado antes deste instante sai (antes dele so existe o
 // preenchimento pelas cargas, feito por esta rotina) e e pintado de novo. `provados`: por cima de tudo.
-async function gravarPinturas({ db, lojaId, pinturas, quando, agora, refazerAntesDe = null, provados = [] }) {
+// `sobreNormal` (Cola 104, item 4): pinturas que so entram onde ja esta "normal". Os provados entram
+// em todos os meses que esta passada grava; `todosOsProvados`, tambem nos meses so deles.
+async function gravarPinturas({
+  db, lojaId, pinturas, quando, agora, refazerAntesDe = null, provados = [], sobreNormal = [], todosOsProvados = false,
+}) {
   const meses = porMes(pinturas.filter((p) => p.ate > p.de));
+  const sobreNormalPorMes = porMes(sobreNormal.filter((p) => p.ate > p.de));
+  Object.keys(sobreNormalPorMes).forEach((mes) => { meses[mes] ??= []; });
   const provadosPorMes = porMes(provados);
-  Object.keys(provadosPorMes).forEach((mes) => { meses[mes] ??= []; });
+  if (todosOsProvados) Object.keys(provadosPorMes).forEach((mes) => { meses[mes] ??= []; });
   if (refazerAntesDe !== null) {
     for (let ms = refazerAntesDe - (DIAS_DOS_LOGS + 1) * DIA; ms < refazerAntesDe; ms += DIA) meses[mesDe(ms)] ??= [];
     meses[mesDe(refazerAntesDe)] ??= [];
@@ -216,6 +284,12 @@ async function gravarPinturas({ db, lojaId, pinturas, quando, agora, refazerAnte
       }
       // Estado maior por ultimo nao importa: pintar respeita a prioridade.
       for (const p of doMes) segmentos = pintar(segmentos, p.de, p.ate, p.estado);
+      const normais = segmentos.filter((s) => s.estado === ESTADOS.NORMAL);
+      for (const p of sobreNormalPorMes[mes] || []) {
+        for (const n of normais) {
+          segmentos = pintar(segmentos, Math.max(p.de, n.de), Math.min(p.ate, n.ate), p.estado);
+        }
+      }
       for (const p of provadosPorMes[mes] || []) segmentos = substituir(segmentos, p.de, p.ate, p.estado);
       tx.set(ref, {
         mes,
@@ -227,16 +301,18 @@ async function gravarPinturas({ db, lojaId, pinturas, quando, agora, refazerAnte
   return Object.keys(meses);
 }
 
-async function ultimaCarga({ db, lojaId }) {
+// Hora do ultimo arquivo do Linear (Cola 104): a mais recente entre as ultimas cargas que chegaram.
+async function ultimoArquivo({ db, lojaId }) {
   const lidas = await db.collection('estabelecimentos').doc(lojaId).collection('IntegrationLogs')
-    .orderBy('receivedAt', 'desc').limit(1).get();
-  return lidas.docs.length ? emMs(lidas.docs[0].data().receivedAt) : null;
+    .orderBy('receivedAt', 'desc').limit(CARGAS_PARA_O_ULTIMO_ARQUIVO).get();
+  const horas = lidas.docs.map((doc) => horaDoArquivo(doc.data())).filter((ms) => ms !== null);
+  return horas.length ? Math.max(...horas) : null;
 }
 
 async function cargasDesde({ db, lojaId, desde, quando }) {
   const lidas = await db.collection('estabelecimentos').doc(lojaId).collection('IntegrationLogs')
     .where('receivedAt', '>=', quando(desde))
-    .select('receivedAt', 'startedAt')
+    .select('receivedAt', 'startedAt', 'fileName')
     .get();
   return lidas.docs.map((doc) => doc.data());
 }
@@ -259,7 +335,6 @@ async function registrarLinhaDaLoja({ db, lojaId, agora = Date.now(), quando }) 
   let inicio = emMs(controle?.ultimaPassadaEm);
   let preenchido = null;
   let refazerAntesDe = null;
-  let provados = [];
   if (!controle) {
     const doLogs = pinturasDosLogs(await cargasDesde({ db, lojaId, desde: agora - DIAS_DOS_LOGS * DIA, quando }), agora);
     comeco = doLogs.comeco ?? agora;
@@ -273,18 +348,35 @@ async function registrarLinhaDaLoja({ db, lojaId, agora = Date.now(), quando }) 
     comeco = doLogs.comeco ?? comeco ?? ate;
     pinturas.push(...doLogs.pinturas);
     refazerAntesDe = ate;
-    provados = trechosProvados(controle);
     preenchido = { cargas: doLogs.cargas, ate: quando(ate), versao: VERSAO_DO_PREENCHIMENTO };
   }
+  // Cola 104, item 4: uma vez por loja, "sem arquivo" pela regra das 2 h nos ultimos 15 dias, so por
+  // cima do normal, com os provados por cima de tudo.
+  const sobreNormal = [];
+  let regravado = null;
+  if (controle?.semArquivoPelosLogs?.regra !== REGRA_DO_ARQUIVO) {
+    const pelosArquivos = semArquivoPelosArquivos(await cargasDesde({ db, lojaId, desde: agora - DIAS_DOS_LOGS * DIA, quando }), agora);
+    sobreNormal.push(...pelosArquivos.pinturas);
+    regravado = { regra: REGRA_DO_ARQUIVO, arquivos: pelosArquivos.arquivos, ate: quando(agora) };
+  }
+  // Cola 104, item 2: os trechos provados ficam por cima de tudo em toda passada.
+  const provados = trechosProvados(controle);
   if (inicio === null || inicio > agora) inicio = agora;
-  const passada = pinturasDaPassada({ agora, inicio, comeco, status, ultimaCargaEm: await ultimaCarga({ db, lojaId }) });
+  const ultimo = await ultimoArquivo({ db, lojaId });
+  const passada = pinturasDaPassada({ agora, inicio, comeco, status, ultimaCargaEm: ultimo });
   pinturas.push(...passada.pinturas);
-  const meses = await gravarPinturas({ db, lojaId, pinturas, quando, agora, refazerAntesDe, provados });
+  const meses = await gravarPinturas({
+    db, lojaId, pinturas, quando, agora, refazerAntesDe, provados, sobreNormal,
+    todosOsProvados: refazerAntesDe !== null || regravado !== null,
+  });
   await loja.collection(COLECAO).doc(CONTROLE).set({
     comecouEm: quando(comeco),
     ultimaPassadaEm: quando(agora),
     estadoAgora: passada.estado,
+    // Cola 104, item 3: a faixa mostra "Sem arquivo do Linear desde HH:MM" com esta hora.
+    ultimoArquivoEm: ultimo === null ? null : quando(ultimo),
     ...(preenchido ? { preenchidoPelosLogs: preenchido } : {}),
+    ...(regravado ? { semArquivoPelosLogs: regravado } : {}),
   }, { merge: true });
   return { estado: passada.estado, meses };
 }
@@ -296,9 +388,13 @@ module.exports = {
   LIMITE_DA_LEITURA_MS,
   LIMITE_DO_SINAL_MS,
   LIMITE_SEM_ARQUIVO_MS,
+  LIMITE_UTIL_SEM_ARQUIVO_MS,
   ORIGEM,
+  REGRA_DO_ARQUIVO,
   VERSAO_DO_PREENCHIMENTO,
+  alertaSemArquivoEm,
   emMs,
+  horaDoArquivo,
   limitesDoMes,
   mesDe,
   pintar,
@@ -306,6 +402,7 @@ module.exports = {
   pinturasDosLogs,
   porMes,
   registrarLinhaDaLoja,
+  semArquivoPelosArquivos,
   substituir,
   trechosProvados,
 };

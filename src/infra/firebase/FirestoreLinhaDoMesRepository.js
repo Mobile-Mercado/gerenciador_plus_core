@@ -11,4 +11,10 @@ export class FirestoreLinhaDoMesRepository {
     const lido = await this.firestore.collection('estabelecimentos').doc(lojaId).collection(LINHA_DO_INTEGRADOR).doc(mes).get();
     return lido.exists ? lido.data() : null;
   }
+
+  // Cola 104, item 3: estado agora, gravado pela funcao no controle.
+  async lerControle({ lojaId }) {
+    const lido = await this.firestore.collection('estabelecimentos').doc(lojaId).collection(LINHA_DO_INTEGRADOR).doc('controle').get();
+    return lido.exists ? lido.data() : null;
+  }
 }

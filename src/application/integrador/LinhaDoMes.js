@@ -7,6 +7,7 @@ import { diaEmSaoPaulo } from '../../domain/integrador/alteradosHoje.js';
 // a tela mostra como "Sem registro" (passado) ou "Ainda nao chegou" (depois de agora).
 const ESTADOS = new Set(['normal', 'sem_arquivo', 'parado']);
 const FORMATO_DO_MES = /^\d{4}-(0[1-9]|1[0-2])$/;
+const VALIDADE_DO_ESTADO_MS = 15 * 60 * 1000;
 
 function emIso(valor) {
   const data = typeof valor?.toDate === 'function' ? valor.toDate() : valor;
@@ -30,5 +31,18 @@ export class LinhaDoMes {
       .map((s) => ({ estado: s.estado, de: emIso(s.de), ate: emIso(s.ate) }))
       .filter((s) => ESTADOS.has(s.estado) && s.de && s.ate && s.ate > s.de);
     return { mes: pedido, agora: agora.toISOString(), segmentos };
+  }
+
+  // Cola 104, item 3: estado agora da linha para a faixa ({ estado, desde, em }). `desde` e a hora do
+  // ultimo arquivo do Linear quando o estado e "sem_arquivo". Passada com mais de 15 min (a funcao roda a
+  // cada 5) nao vale: estado null.
+  async estadoAgora({ lojaId }) {
+    const agora = this.clock();
+    const controle = typeof this.repositorio.lerControle === 'function' ? await this.repositorio.lerControle({ lojaId }) : null;
+    const em = emIso(controle?.ultimaPassadaEm);
+    const recente = em && agora.getTime() - Date.parse(em) <= VALIDADE_DO_ESTADO_MS && Date.parse(em) <= agora.getTime() + 60 * 1000;
+    if (!recente || !ESTADOS.has(controle.estadoAgora)) return { estado: null, desde: null, em };
+    const desde = controle.estadoAgora === 'sem_arquivo' ? emIso(controle.ultimoArquivoEm) : null;
+    return { estado: controle.estadoAgora, desde, em };
   }
 }
