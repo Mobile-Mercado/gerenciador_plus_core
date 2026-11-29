@@ -49,3 +49,12 @@ env:
 
   - variable: APPLE_KEY_ID
     value: "G38M6BUN37"
+
+  # Agenda diaria do Cadastro de fotos (cola do Thay B57-29, item 5): a rota interna
+  # POST /interno/banco-de-fotos/montar so aceita o token OIDC do Cloud Scheduler emitido para esta
+  # conta (sem papel no projeto) e com este publico (a URL do Core).
+  - variable: BANCO_DE_FOTOS_AGENDA_CONTA
+    value: "banco-de-fotos-agenda@appmobileprod-19505.iam.gserviceaccount.com"
+
+  - variable: BANCO_DE_FOTOS_AGENDA_PUBLICO
+    value: "https://gerenciadorcore--appmobileprod-19505.us-east4.hosted.app"
