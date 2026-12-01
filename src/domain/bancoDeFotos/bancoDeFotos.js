@@ -57,13 +57,21 @@ export function apontaParaOBanco(caminho, caminhosDoBanco = new Set()) {
   return PASTAS_DO_BANCO.some((pasta) => caminho.startsWith(pasta)) || caminhosDoBanco.has(caminho);
 }
 
-// Data da foto propria pelo nome do arquivo (o painel grava "<ms>_<algo>"); senao, null.
-export function enviadaPeloNome(caminho) {
+// Data da foto propria pelo nome do arquivo, so no formato que o painel grava ("<ms>_<algo>");
+// senao, null. Cola do Thay B57-32b, item B7: o nome "<codigo>.jpg" (13 algarismos, como o EAN-13
+// 9781000058093) virava data (12/12/2279). Nome igual ao codigo e data fora de 2015 ate agora nao valem.
+export const PRIMEIRA_DATA_DE_FOTO = new Date('2015-01-01T00:00:00Z');
+
+export function dataDeFotoValida(data, agora = new Date()) {
+  const valida = data instanceof Date && !Number.isNaN(data.getTime());
+  return valida && data >= PRIMEIRA_DATA_DE_FOTO && data <= agora ? data : null;
+}
+
+export function enviadaPeloNome(caminho, { codigo = null, agora = new Date() } = {}) {
   const nome = String(caminho || '').split('/').pop();
-  const achado = nome.match(/^(\d{13})(?:_|\.|$)/);
-  if (!achado) return null;
-  const data = new Date(Number(achado[1]));
-  return Number.isNaN(data.getTime()) ? null : data;
+  const achado = nome.match(/^(\d{13})_/);
+  if (!achado || (codigo && achado[1] === String(codigo))) return null;
+  return dataDeFotoValida(new Date(Number(achado[1])), agora);
 }
 
 export function paraData(valor) {
@@ -92,7 +100,9 @@ const semAcento = (valor) => String(valor || '').normalize('NFD').replace(/[Ì€-Í
 //   noBanco: Map codigo -> [{ id, caminho, criadoEm }] (produtosMobile com esse codbar)
 //   decisoes: Map `${codigo}_${loja}` -> { caminho, decisao }
 // Devolve { fora, atualizacoes, nomes } sem a parte do Storage (que entra em completarAtualizacoes).
-export function montarAbas({ lojas = [], produtos = [], foraDoBanco = [], noBanco = new Map(), decisoes = new Map() }) {
+export function montarAbas({
+  lojas = [], produtos = [], foraDoBanco = [], noBanco = new Map(), decisoes = new Map(), agora = new Date(),
+}) {
   const nomes = new Map(lojas.map(({ id, nome }) => [id, nome]));
   const fora = new Map();
   const trocas = new Map();
@@ -139,12 +149,15 @@ export function montarAbas({ lojas = [], produtos = [], foraDoBanco = [], noBanc
       const chave = idDaDecisao(codigo, lojaId);
       const decidida = decisoes.get(chave);
       if (decidida && decidida.caminho === foto.caminho) continue;
-      const enviadaEm = enviadaPeloNome(foto.caminho) || paraData(dados.updatedAt);
+      // Sem data pelo nome, a varredura usa a hora de criacao do arquivo no Storage
+      // (BancoDeFotos.datasDaLoja); o updatedAt do produto fica so quando nem isso houver.
+      const pelaData = enviadaPeloNome(foto.caminho, { codigo, agora });
+      const enviadaEm = pelaData || paraData(dados.updatedAt);
       const atual = trocas.get(chave);
       // Varios produtos da mesma loja com o mesmo codigo: vale a foto mais nova; a venda vale se algum vende.
       if (!atual || (enviadaEm && (!atual.enviadaEm || enviadaEm > atual.enviadaEm))) {
         trocas.set(chave, {
-          codigo, lojaId, nome: texto(dados.name), venda: venda || atual?.venda === 1 ? 1 : 2, fotoDaLoja: { ...foto, enviadaEm }, enviadaEm,
+          codigo, lojaId, nome: texto(dados.name), venda: venda || atual?.venda === 1 ? 1 : 2, fotoDaLoja: { ...foto, enviadaEm }, enviadaEm, dataPeloNome: Boolean(pelaData),
         });
       } else if (venda) {
         atual.venda = 1;
@@ -164,7 +177,7 @@ export function montarAbas({ lojas = [], produtos = [], foraDoBanco = [], noBanc
     let entrada = item.fotos.find((existente) => existente.caminho === foto.caminho);
     if (!entrada) {
       entrada = {
-        caminho: foto.caminho, url: foto.url, lojas: [], enviadaEm: enviadaPeloNome(foto.caminho) || paraData(dados.updatedAt), nome: texto(dados.name), aVenda: false,
+        caminho: foto.caminho, url: foto.url, lojas: [], enviadaEm: enviadaPeloNome(foto.caminho, { codigo, agora }) || paraData(dados.updatedAt), nome: texto(dados.name), aVenda: false,
       };
       item.fotos.push(entrada);
     }
@@ -204,8 +217,13 @@ export function montarAbas({ lojas = [], produtos = [], foraDoBanco = [], noBanc
     return {
       ...troca, lojaNome: nomes.get(troca.lojaId) || troca.lojaId, usam: { produtos: uso?.produtos || 0, lojas: uso?.lojas.size || 0 }, tokensUsam: [...(uso?.tokens || [])], docsDoBanco: noBanco.get(troca.codigo) || [],
     };
-  }).sort((a, b) => (b.enviadaEm?.getTime() || 0) - (a.enviadaEm?.getTime() || 0) || a.codigo.localeCompare(b.codigo) || a.lojaId.localeCompare(b.lojaId));
+  }).sort(ordemDasAtualizacoes);
   return { fora: listaFora, atualizacoes, nomes };
+}
+
+// Aba 2: a foto da loja mais nova primeiro.
+export function ordemDasAtualizacoes(a, b) {
+  return (b.enviadaEm?.getTime() || 0) - (a.enviadaEm?.getTime() || 0) || a.codigo.localeCompare(b.codigo) || a.lojaId.localeCompare(b.lojaId);
 }
 
 // Filtro da tela: loja, "A venda agora" (1) / "Nao estao a venda" (2) e busca por nome ou codigo.

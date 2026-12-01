@@ -3,8 +3,8 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 import { AppError } from '../../domain/errors/AppError.js';
 import {
-  COLECAO_DAS_DECISOES, PASTAS_DE_FOTO_LIDAS, PASTA_DO_BANCO, caminhoDaAnterior, caminhoNoBanco, contarPorVenda, filtrar, idDaDecisao,
-  itemForaParaATela, montarAbas, paraData, tokenDaUrl, urlDeDownload, vendaNaTroca,
+  COLECAO_DAS_DECISOES, PASTAS_DE_FOTO_LIDAS, PASTA_DO_BANCO, caminhoDaAnterior, caminhoNoBanco, contarPorVenda, dataDeFotoValida, filtrar,
+  idDaDecisao, itemForaParaATela, montarAbas, ordemDasAtualizacoes, paraData, tokenDaUrl, urlDeDownload, vendaNaTroca,
 } from '../../domain/bancoDeFotos/bancoDeFotos.js';
 import { codigoDeBarrasValido, caminhoDaFoto } from '../../domain/loja/exclusaoDaLoja.js';
 import { productSearchKeys } from '../implantacao/catalogSearchIndex.js';
@@ -114,6 +114,8 @@ export const ITENS_POR_PARTE = 400;
 export const DURACAO_DA_TRAVA_MS = 10 * 60 * 1000;
 const ABAS_GUARDADAS = ['fora', 'atualizacoes'];
 const paraGuardar = (valor) => JSON.parse(JSON.stringify(valor));
+// A mesma foto da loja: mesmo caminho e mesma URL (o arquivo regravado no mesmo caminho ganha outra chave).
+const chaveDaFotoDaLoja = (foto) => `${foto?.caminho || ''}|${foto?.url || ''}`;
 export const empacotar = (itens) => ({ quantos: itens.length, itensGz: gzipSync(Buffer.from(JSON.stringify(itens))).toString('base64') });
 export const desempacotar = (parte) => (parte?.itensGz ? JSON.parse(gunzipSync(Buffer.from(parte.itensGz, 'base64')).toString('utf8')) : (parte?.itens || []));
 
@@ -149,7 +151,9 @@ export class BancoDeFotos {
 
   // ===== Varredura (so na montagem) =====
 
-  async varrer() {
+  // criadasAntes: hora de criacao das fotos das lojas ja lida na lista anterior (chaveDaFotoDaLoja ->
+  // texto ISO), para nao ler de novo o mesmo arquivo.
+  async varrer({ criadasAntes = new Map() } = {}) {
     this.varreduras += 1;
     const inicio = Date.now();
     const [lojasSnap, foraSnap, decisoesSnap] = await Promise.all([
@@ -175,19 +179,30 @@ export class BancoDeFotos {
     const noBanco = await this.lerNoBanco([...codigos]);
     etapas.noBanco = Date.now() - inicio;
     const decisoes = new Map(decisoesSnap.docs.map((documento) => [documento.id, documento.data()]));
-    const abas = montarAbas({ lojas, produtos, foraDoBanco, noBanco, decisoes });
+    const abas = montarAbas({
+      lojas, produtos, foraDoBanco, noBanco, decisoes, agora: this.agora(),
+    });
     // Foto do banco de cada codigo da segunda aba: produtosMobile/<codigo>.webp no Storage. Sem o arquivo
-    // (cola B57-28, item 9), o card entra com o lado "Banco" sem foto.
+    // (cola B57-28, item 9), o card entra com o lado "Banco" sem foto. Junto, a hora de criacao das fotos
+    // das lojas sem data pelo nome (cola B57-32b, item B7).
     const codigosDaTroca = [...new Set(abas.atualizacoes.map((troca) => troca.codigo))];
     const arquivos = new Map();
-    await emParalelo(codigosDaTroca, ARQUIVOS_EM_PARALELO, async (codigo) => {
-      arquivos.set(codigo, await this.metadados(caminhoNoBanco(codigo)));
-    });
+    const [, criadas] = await Promise.all([
+      emParalelo(codigosDaTroca, ARQUIVOS_EM_PARALELO, async (codigo) => {
+        arquivos.set(codigo, await this.metadados(caminhoNoBanco(codigo)));
+      }),
+      this.datasDaLoja(abas.atualizacoes, criadasAntes),
+    ]);
     etapas.arquivos = Date.now() - inicio;
     const semArquivoNoBanco = new Set(codigosDaTroca.filter((codigo) => !arquivos.get(codigo)));
     const atualizacoes = abas.atualizacoes.map((troca) => {
       const arquivo = arquivos.get(troca.codigo);
-      const { docsDoBanco, ...resto } = troca;
+      const { docsDoBanco, dataPeloNome: _dataPeloNome, ...resto } = troca;
+      const criadaEm = criadas.get(chaveDaFotoDaLoja(troca.fotoDaLoja));
+      if (criadaEm) {
+        resto.enviadaEm = criadaEm;
+        resto.fotoDaLoja = { ...troca.fotoDaLoja, enviadaEm: criadaEm, criadaEm };
+      }
       if (!arquivo) return { ...resto, banco: { caminho: null, url: null, bytes: null, desde: null } };
       const criados = docsDoBanco.map((doc) => doc.criadoEm).filter(Boolean).sort((a, b) => a - b);
       return {
@@ -199,10 +214,35 @@ export class BancoDeFotos {
           desde: criados[0] || arquivo.criadoEm,
         },
       };
-    });
+    }).sort(ordemDasAtualizacoes);
     return {
       lojas, nomes: abas.nomes, fora: abas.fora, atualizacoes, noBanco, semArquivoNoBanco, produtos: produtos.length, ms: Date.now() - inicio, etapas, em: this.agora(),
     };
+  }
+
+  // Cola do Thay B57-32b, item B7: "Enviada em" da foto da loja sem data pelo nome e a hora de criacao
+  // do arquivo no Storage (timeCreated), entre 2015 e agora. Devolve chaveDaFotoDaLoja -> Date; a foto
+  // sem arquivo ou com erro na leitura fica fora (o card segue com o updatedAt do produto).
+  async datasDaLoja(trocas, criadasAntes = new Map()) {
+    const agora = this.agora();
+    const criadas = new Map();
+    const faltam = [];
+    const vistas = new Set();
+    trocas.forEach((troca) => {
+      if (troca.dataPeloNome) return;
+      const chave = chaveDaFotoDaLoja(troca.fotoDaLoja);
+      if (vistas.has(chave)) return;
+      vistas.add(chave);
+      const antes = dataDeFotoValida(paraData(criadasAntes.get(chave)), agora);
+      if (antes) criadas.set(chave, antes);
+      else faltam.push(troca.fotoDaLoja);
+    });
+    await emParalelo(faltam, ARQUIVOS_EM_PARALELO, async (foto) => {
+      const meta = await this.metadados(foto.caminho).catch(() => null);
+      const criadaEm = dataDeFotoValida(meta?.criadoEm, agora);
+      if (criadaEm) criadas.set(chaveDaFotoDaLoja(foto), criadaEm);
+    });
+    return criadas;
   }
 
   // produtosMobile pelos codigos, de 30 em 30 (o limite do "in"), em paralelo.
@@ -275,12 +315,15 @@ export class BancoDeFotos {
     try {
       // Medidas (px e KB) ja calculadas na lista anterior valem de novo para o mesmo arquivo.
       const anterior = await this.lerListaGuardada().catch(() => null);
+      // A hora de criacao da foto da loja (B57-32b, item B7) tambem, guardada junto do px e KB.
       const medidas = new Map();
+      const criadasAntes = new Map();
       (anterior?.atualizacoes || []).forEach((troca) => {
         if (troca.fotoDaLoja?.largura !== undefined) medidas.set(`loja|${troca.fotoDaLoja.caminho}`, troca.fotoDaLoja);
+        if (troca.fotoDaLoja?.criadaEm) criadasAntes.set(chaveDaFotoDaLoja(troca.fotoDaLoja), troca.fotoDaLoja.criadaEm);
         if (troca.banco?.caminho && troca.banco.largura !== undefined) medidas.set(`banco|${troca.banco.caminho}|${troca.banco.bytes}`, troca.banco);
       });
-      const varredura = await this.varrer();
+      const varredura = await this.varrer({ criadasAntes });
       const fora = varredura.fora.map((item) => paraGuardar({
         codigo: item.codigo,
         nome: item.nome,
@@ -304,6 +347,7 @@ export class BancoDeFotos {
           tokensUsam: troca.tokensUsam || [],
           fotoDaLoja: {
             caminho: troca.fotoDaLoja.caminho, url: troca.fotoDaLoja.url, enviadaEm: troca.fotoDaLoja.enviadaEm,
+            ...(troca.fotoDaLoja.criadaEm ? { criadaEm: troca.fotoDaLoja.criadaEm } : {}),
             ...(daLoja ? { largura: daLoja.largura ?? null, altura: daLoja.altura ?? null, bytes: daLoja.bytes ?? null } : {}),
           },
           banco: {
