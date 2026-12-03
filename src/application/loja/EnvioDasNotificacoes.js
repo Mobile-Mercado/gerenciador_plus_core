@@ -131,6 +131,20 @@ export class EnvioDasNotificacoes {
     return { envioId: notificacao.envioId, clientes, aparelhos, ...depois };
   }
 
+  // Histórico da tela: os 30 envios mais recentes da loja, sem os tokens.
+  async historico(lojaId, { maximo = 30 } = {}) {
+    const snapshot = await this.loja(lojaId).collection(COLECAO_DOS_ENVIOS).orderBy('criadoEm', 'desc').limit(maximo).get();
+    const data = (valor) => (typeof valor?.toDate === 'function' ? valor.toDate().toISOString() : (valor instanceof Date ? valor.toISOString() : null));
+    return snapshot.docs.map((documento) => {
+      const d = documento.data() || {};
+      return {
+        id: documento.id, tipo: d.tipo, titulo: d.titulo, texto: d.texto, publico: d.publico || { tipo: 'todos' },
+        clientes: d.clientes || 0, aparelhos: d.aparelhos || 0, entregues: d.entregues ?? null,
+        situacao: d.situacao || 'enviando', criadoEm: data(d.criadoEm),
+      };
+    });
+  }
+
   // Apaga de FcmTokens os documentos dos tokens mortos. Devolve quantos documentos saíram.
   async apagarTokens(tokens) {
     const unicos = [...new Set(tokens)];

@@ -87,3 +87,14 @@ test('Falha do FCM no meio: histórico fica como falhou', async () => {
   await assert.rejects(servico.enviar('marca', entrada, { conta }), /fora do ar/);
   assert.equal(banco.docs.get('estabelecimentos/marca/NotificacoesClientes/envio-0001').situacao, 'falhou');
 });
+
+test('Histórico: envios da loja do mais novo ao mais antigo, sem tokens', async () => {
+  const { banco, servico } = montar();
+  banco.docs.set('estabelecimentos/marca/NotificacoesClientes/antigo', { tipo: 'aviso', titulo: 'Horário', texto: 'Abrimos às 8h.', publico: { tipo: 'todos' }, clientes: 9, aparelhos: 10, entregues: 8, situacao: 'enviada', criadoEm: new Date('2026-11-01T10:00:00Z') });
+  banco.docs.set('estabelecimentos/marca/NotificacoesClientes/novo', { tipo: 'promocao', titulo: 'Oferta', texto: 'Só hoje.', publico: { tipo: 'segmento', filtros: [{ tipo: 'comprou', dias: 30 }] }, clientes: 3, aparelhos: 3, entregues: 3, situacao: 'enviada', criadoEm: new Date('2026-12-01T10:00:00Z') });
+  const lista = await servico.historico('marca');
+  assert.deepEqual(lista.map((e) => e.id), ['novo', 'antigo']);
+  assert.equal(lista[0].criadoEm, '2026-12-01T10:00:00.000Z');
+  assert.deepEqual(lista[0].publico, { tipo: 'segmento', filtros: [{ tipo: 'comprou', dias: 30 }] });
+  assert.equal(JSON.stringify(lista).includes('tok-'), false);
+});

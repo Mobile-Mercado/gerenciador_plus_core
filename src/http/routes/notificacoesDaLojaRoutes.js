@@ -13,10 +13,16 @@ export function createNotificacoesDaLojaRoutes({ publicoDasNotificacoes, envioDa
     return establishmentId;
   };
 
-  // Bairros e clientes que compraram na loja, para o Segmento e a busca de "Clientes escolhidos".
+  // Bairros dos pedidos da loja, para o filtro do Segmento.
   router.get('/opcoes', requirePermission('notifications.send'), asyncHandler(async (request, response) => {
     const lojaId = await lojaComRecurso(request);
     response.json({ data: await publicoDasNotificacoes.opcoes(lojaId) });
+  }));
+
+  // Busca de "Clientes escolhidos" por nome ou telefone: nome e 4 últimos dígitos.
+  router.get('/clientes', requirePermission('notifications.send'), asyncHandler(async (request, response) => {
+    const lojaId = await lojaComRecurso(request);
+    response.json({ data: await publicoDasNotificacoes.buscarClientes(lojaId, String(request.query?.busca || '').slice(0, 60)) });
   }));
 
   // Contagem de "Para quem": clientes e aparelhos. Os tokens não saem do Core.
@@ -25,6 +31,14 @@ export function createNotificacoesDaLojaRoutes({ publicoDasNotificacoes, envioDa
     const { clientes, aparelhos } = await publicoDasNotificacoes.publico(lojaId, request.body || {});
     response.json({ data: { clientes, aparelhos } });
   }));
+
+  // Histórico da tela (passo 5).
+  if (envioDasNotificacoes) {
+    router.get('/envios', requirePermission('notifications.send'), asyncHandler(async (request, response) => {
+      const lojaId = await lojaComRecurso(request);
+      response.json({ data: await envioDasNotificacoes.historico(lojaId) });
+    }));
+  }
 
   // Passo 3: o envio, um por vez, com o id gerado pela tela. Devolve clientes, aparelhos e entregues.
   if (envioDasNotificacoes) {

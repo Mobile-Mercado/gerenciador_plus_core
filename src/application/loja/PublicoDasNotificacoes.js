@@ -205,14 +205,47 @@ export class PublicoDasNotificacoes {
   }
 
   // Contas da marca (Users.whitelabelId) com token da marca: { id, nome }.
+  // Contas da marca com token: { id, nome, telefone }. O telefone fica no Core (busca e 4 últimos dígitos).
   async contasDaMarcaComToken(marca) {
     const [tokens, contas] = await Promise.all([
       this.tokensDaMarca(marca),
-      this.firestore.collection('Users').where('whitelabelId', '==', marca).select('name').get(),
+      this.firestore.collection('Users').where('whitelabelId', '==', marca).select('name', 'phone').get(),
     ]);
     const comToken = new Set(tokens.map((t) => t.clientId));
     return contas.docs.filter((documento) => comToken.has(documento.id))
-      .map((documento) => ({ id: documento.id, nome: String(documento.data()?.name || '').trim() || 'Cliente' }));
+      .map((documento) => ({ id: documento.id, nome: String(documento.data()?.name || '').trim() || 'Cliente', telefone: digitos(documento.data()?.phone) }));
+  }
+
+  // Quem comprou na loja (app Móbile): { id, nome, telefone }. Telefone do cadastro (Users.phone) ou, sem
+  // ele, o digitado na compra (clientePhoneNumber).
+  async compradoresComTelefone(lojaId) {
+    const clientes = clientesDosPedidos(await this.pedidosDaLoja(lojaId));
+    const telefones = new Map();
+    const ids = clientes.map((c) => c.id).filter((id) => !id.includes('/'));
+    for (let i = 0; i < ids.length; i += 300) {
+      const contas = await this.firestore.getAll(...ids.slice(i, i + 300).map((id) => this.firestore.collection('Users').doc(id)));
+      contas.forEach((conta) => { if (conta.exists) telefones.set(conta.id, digitos(conta.data()?.phone)); });
+    }
+    return clientes.map((c) => ({
+      id: c.id,
+      nome: c.nome || 'Cliente',
+      telefone: telefones.get(c.id) || digitos(c.pedidos.map((p) => p.clientePhoneNumber || p.clientPhone).find(Boolean)),
+    }));
+  }
+
+  // Busca de "Clientes escolhidos" (revisão do passo 5, item 2): por nome ou telefone; devolve o nome e os 4
+  // últimos dígitos, nunca o telefone. No app de marca, contas da marca com token; no Móbile, quem comprou.
+  async buscarClientes(lojaId, busca, { maximo = 20 } = {}) {
+    const texto = semAcento(busca);
+    const numeros = digitos(busca);
+    if (texto.length < 2 && numeros.length < 4) return [];
+    const marca = await this.marcaDaLoja(lojaId);
+    const lista = marca ? await this.contasDaMarcaComToken(marca) : await this.compradoresComTelefone(lojaId);
+    return lista
+      .filter((c) => (numeros.length >= 4 && c.telefone.includes(numeros)) || (texto.length >= 2 && semAcento(c.nome).includes(texto)))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+      .slice(0, maximo)
+      .map((c) => ({ id: c.id, nome: c.nome, final: c.telefone.length >= 4 ? c.telefone.slice(-4) : '' }));
   }
 
   // { tipo: 'todos' | 'segmento' | 'clientes', filtros?, clientes? } -> { tokens, clientes, aparelhos, marca }.
@@ -247,23 +280,19 @@ export class PublicoDasNotificacoes {
     return resumo(tokens, marca);
   }
 
-  // Opções do Segmento e da busca, só nome e id: bairros; clientes que compraram ou, no app de marca, as
-  // contas da marca com token, mesmo sem compra.
+  // Opções do Segmento: os bairros dos pedidos da loja. Os clientes vêm pela busca (buscarClientes).
   async opcoes(lojaId) {
-    const marca = await this.marcaDaLoja(lojaId);
     const clientes = clientesDosPedidos(await this.pedidosDaLoja(lojaId));
     const bairros = new Map();
     clientes.forEach((c) => c.pedidos.forEach((p) => {
       const bairro = String(p.address?.neighborhood || p.address?.bairro || '').trim();
       if (bairro) bairros.set(semAcento(bairro), bairro);
     }));
-    return {
-      bairros: [...bairros.values()].sort((a, b) => a.localeCompare(b, 'pt-BR')),
-      clientes: (marca ? await this.contasDaMarcaComToken(marca) : clientes.map((c) => ({ id: c.id, nome: c.nome || 'Cliente' })))
-        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
-    };
+    return { bairros: [...bairros.values()].sort((a, b) => a.localeCompare(b, 'pt-BR')) };
   }
 }
+
+const digitos = (valor) => String(valor || '').replace(/\D/g, '');
 
 function unicos(tokens) {
   const vistos = new Map();

@@ -20,10 +20,10 @@ function montar() {
     'FcmTokens/t4': { clientID: 'carla', token: 'tok-carla' },
     'FcmTokens/t5': { clientID: 'davi', token: 'tok-davi-zg', marca: 'br.com.zero.grau' },
     'FcmTokens/t6': { clientID: 'fabio', token: 'tok-fabio' },
-    'Users/davi': { name: 'Davi Costa', whitelabelId: 'br.com.zero.grau' },
+    'Users/davi': { name: 'Davi Costa', whitelabelId: 'br.com.zero.grau', phone: '+55 27 98888-4321' },
     'Users/bruno-zg': { name: 'Bruno Reis', whitelabelId: 'br.com.zero.grau' },
     // Contas do app Móbile (sem whitelabelId): Ana, Bruno, Carla e Fábio.
-    'Users/ana': { name: 'Ana Lima' },
+    'Users/ana': { name: 'Ana Lima', phone: '27990001234' },
     'Users/bruno': { name: 'Bruno Reis' },
     'Users/carla': { name: 'Carla Dias' },
     'Users/fabio': { name: 'Fábio Nunes' },
@@ -33,7 +33,7 @@ function montar() {
   const marca = banco.doc('estabelecimentos/marca');
   const pedido = (id, dados) => banco.docs.set(`PurchaseRequests/${id}`, dados);
   pedido('o1', { companyReference: movel, clientId: 'ana', clientName: 'Ana Lima', createdAt: diasAtras(3), total: 80, address: { neighborhood: 'Praia do Canto' }, purchasePayment: { paymentType: 'PaymentType.pix' }, productsCart: [{ product: { id: 'p1' } }] });
-  pedido('o2', { companyReference: movel, clientId: 'bruno', clientName: 'Bruno Reis', createdAt: diasAtras(45), total: 30, address: { neighborhood: 'Jardim da Penha' }, purchasePayment: { paymentType: 'PaymentType.money' }, modoRecebimento: 'retirada', productsCart: [{ product: { id: 'p2' } }] });
+  pedido('o2', { companyReference: movel, clientId: 'bruno', clientName: 'Bruno Reis', clientePhoneNumber: '(27) 99000-5678', createdAt: diasAtras(45), total: 30, address: { neighborhood: 'Jardim da Penha' }, purchasePayment: { paymentType: 'PaymentType.money' }, modoRecebimento: 'retirada', productsCart: [{ product: { id: 'p2' } }] });
   pedido('o3', { companyReference: movel, clientId: 'carla', clientName: 'Carla Dias', createdAt: diasAtras(1), total: 50, isTest: true });
   pedido('o4', { companyReference: movel, clientId: 'eva', clientName: 'Eva Prado', createdAt: diasAtras(2), total: 40, currentPurchaseStatus: 'PurchaseStatus.denied' });
   pedido('o5', { companyReference: marca, clientId: 'bruno-zg', clientName: 'Bruno Reis', createdAt: diasAtras(5), total: 200 });
@@ -85,10 +85,23 @@ test('Clientes escolhidos', async () => {
   await assert.rejects(montar().publico('movel', { tipo: 'clientes', clientes: [] }), { code: 'publico_sem_cliente' });
 });
 
-test('Opções: bairros e clientes que compraram, só nome e id', async () => {
+test('Opções: só os bairros dos pedidos da loja', async () => {
   const opcoes = await montar().opcoes('movel');
-  assert.deepEqual(opcoes.bairros, ['Jardim da Penha', 'Praia do Canto']);
-  assert.deepEqual(opcoes.clientes, [{ id: 'ana', nome: 'Ana Lima' }, { id: 'bruno', nome: 'Bruno Reis' }]);
+  assert.deepEqual(opcoes, { bairros: ['Jardim da Penha', 'Praia do Canto'] });
+});
+
+test('Busca de clientes no app Móbile: por nome ou telefone, devolve nome e 4 últimos dígitos', async () => {
+  const servico = montar();
+  assert.deepEqual(await servico.buscarClientes('movel', 'ana'), [{ id: 'ana', nome: 'Ana Lima', final: '1234' }]);
+  assert.deepEqual(await servico.buscarClientes('movel', 'BRUNO'), [{ id: 'bruno', nome: 'Bruno Reis', final: '5678' }]);
+  assert.deepEqual(await servico.buscarClientes('movel', '(27) 99000-5678'), [{ id: 'bruno', nome: 'Bruno Reis', final: '5678' }]);
+  assert.deepEqual(await servico.buscarClientes('movel', '5678'), [{ id: 'bruno', nome: 'Bruno Reis', final: '5678' }]);
+  assert.deepEqual(await servico.buscarClientes('movel', 'a'), []);
+  assert.deepEqual(await servico.buscarClientes('movel', '123'), []);
+  // Carla só tem pedido de teste: fica fora.
+  assert.deepEqual(await servico.buscarClientes('movel', 'carla'), []);
+  const resultado = JSON.stringify(await servico.buscarClientes('movel', 'ana'));
+  assert.equal(resultado.includes('99000'), false);
 });
 
 test('Filtros inválidos são recusados', () => {
@@ -111,8 +124,11 @@ test('Carrinho: quem deixou item no carrinho da loja no período, comprando ou n
 });
 
 test('App de marca: busca de clientes traz contas da marca com token, mesmo sem compra', async () => {
-  const opcoes = await montar().opcoes('marca');
-  assert.deepEqual(opcoes.clientes, [{ id: 'bruno-zg', nome: 'Bruno Reis' }, { id: 'davi', nome: 'Davi Costa' }]);
+  const servico = montar();
+  assert.deepEqual(await servico.buscarClientes('marca', 'da'), [{ id: 'davi', nome: 'Davi Costa', final: '4321' }]);
+  assert.deepEqual(await servico.buscarClientes('marca', 're'), [{ id: 'bruno-zg', nome: 'Bruno Reis', final: '' }]);
+  // Gil tem conta na marca e nenhum token: fica fora.
+  assert.deepEqual(await servico.buscarClientes('marca', 'gil'), []);
   const publico = await montar().publico('marca', { tipo: 'clientes', clientes: ['davi'] });
   assert.deepEqual(publico.tokens.map((t) => t.token), ['tok-davi-zg']);
 });
