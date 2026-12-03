@@ -1,0 +1,223 @@
+import { randomUUID } from 'node:crypto';
+import { AppError } from '../../domain/errors/AppError.js';
+import { custoDeImagemUsd } from '../../domain/ai/precosIa.js';
+import { gravarNoStorage } from './arquivosDaAparencia.js';
+
+// Banners com IA na tela de banners do Gerenciador Web (mockup aprovado em 03/12):
+// - ajustar: refaz o banner enviado na medida do tipo, com os mesmos textos e imagens;
+// - completar: a arte enviada fica intacta, colada por cima; a IA so completa o fundo em cima e embaixo;
+// - criar: do zero, com 1 produto do catalogo (nome, foto e preco do cadastro) ou com um tema em texto,
+//   sempre com a logo do Perfil da loja.
+// Cada geracao sai com 3 opcoes e custa R$ 1, 2 ou 3 (Rapida, Media, Alta) ao lojista, lancado no uso do
+// mes da loja. As 3 ficam na Galeria da loja. O custo real em dolar fica so no lancamento (o Admin ve).
+export const MODELO_DO_BANNER = 'gpt-image-2.5-flare';
+export const PRECO_DA_GERACAO = Object.freeze({ low: 1, medium: 2, high: 3 });
+export const QUALIDADES_DO_BANNER = Object.freeze(Object.keys(PRECO_DA_GERACAO));
+export const MEDIDAS_DO_BANNER = Object.freeze({
+  principal: Object.freeze({ largura: 1080, altura: 500, pedido: '1536x1024' }),
+  popup: Object.freeze({ largura: 800, altura: 1000, pedido: '1024x1536' }),
+});
+const OPCOES = 3;
+const ROTULO_DA_QUALIDADE = Object.freeze({ low: 'Rápida', medium: 'Média', high: 'Alta' });
+
+function recusa(mensagem, code, statusCode = 400) {
+  return new AppError(mensagem, { statusCode, code });
+}
+
+const reais = (valor) => `R$ ${Number(valor || 0).toFixed(2).replace('.', ',')}`;
+
+// Preco que o app mostra: o promocional quando vale agora (como precoDoProduto do Gerenciador Web).
+export function precoDoProdutoNoApp(produto, agora = Date.now()) {
+  const data = (valor) => (typeof valor?.toDate === 'function' ? valor.toDate() : (valor ? new Date(valor) : null));
+  const atual = Number(produto?.currentPrice ?? produto?.price) || 0;
+  const promocional = Number(produto?.promotionalPrice);
+  const inicio = data(produto?.promotionStartAt);
+  const fim = data(produto?.promotionEndAt);
+  const vale = Number.isFinite(promocional) && promocional > 0 && promocional < atual
+    && !(inicio && inicio.getTime() > agora) && !(fim && fim.getTime() < agora);
+  return vale ? promocional : atual;
+}
+
+export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema = '', comLogo = false }) {
+  const formato = tipo === 'popup'
+    ? 'Formato vertical de popup (proporção 4:5), com todo o conteúdo dentro do quadro.'
+    : 'Formato horizontal largo (proporção 1080 x 500). Deixe todo o conteúdo numa faixa central horizontal, com fundo livre em cima e embaixo, porque o topo e a base serão cortados.';
+  const partes = [];
+  if (modo === 'ajustar') {
+    partes.push('Refaça este banner de supermercado na nova medida.', formato,
+      'Mantenha exatamente os mesmos textos, preços, produtos, marcas, logos e cores. Só reorganize o layout. Não invente nem altere nenhum texto ou número.');
+  } else if (modo === 'completar') {
+    partes.push('Este banner de supermercado é mais baixo que a medida.', formato,
+      'Complete apenas o fundo acima e abaixo, continuando as cores e o estilo da arte. Não acrescente textos, preços nem produtos.');
+  } else {
+    partes.push('Crie um banner de supermercado para aplicativo.', formato,
+      'Visual limpo, chamativo e profissional, no estilo de encarte de supermercado brasileiro.');
+    if (produto) partes.push(`Destaque o produto "${produto.nome}" usando a foto enviada, com o preço exatamente assim: "${reais(produto.preco)}". Não escreva outro preço nem outro nome de produto.`);
+    if (tema) partes.push(`Tema da campanha: ${tema}.`);
+    if (comLogo) partes.push('Use a logo da loja enviada, sem alterar o desenho dela, num canto do banner.');
+    partes.push('Textos em português do Brasil, sem erros de ortografia.');
+  }
+  const extra = String(detalhes || '').trim();
+  if (extra) partes.push(`Pedido do lojista: ${extra}`);
+  return partes.join(' ');
+}
+
+export class BannerComIa {
+  constructor({ apiKey, firestore, bucket, fetcher = globalThis.fetch, sharp = null, serverTimestamp = () => new Date() }) {
+    this.apiKey = apiKey;
+    this.firestore = firestore;
+    this.bucket = bucket;
+    this.fetcher = fetcher;
+    this.sharpPronto = sharp;
+    this.serverTimestamp = serverTimestamp;
+  }
+
+  async sharp() {
+    if (!this.sharpPronto) this.sharpPronto = (await import('sharp')).default;
+    return this.sharpPronto;
+  }
+
+  loja(lojaId) {
+    return this.firestore.collection('estabelecimentos').doc(lojaId);
+  }
+
+  async baixar(url) {
+    const resposta = await this.fetcher(url);
+    if (!resposta.ok) return null;
+    return Buffer.from(await resposta.arrayBuffer());
+  }
+
+  async paraPng(conteudo, lado = 1024) {
+    const sharp = await this.sharp();
+    return sharp(conteudo, { failOn: 'none' }).resize(lado, lado, { fit: 'inside' }).png().toBuffer();
+  }
+
+  // Imagens de entrada: a arte enviada (ajustar, completar) ou a logo e a foto do produto (criar).
+  async entradas({ modo, lojaId, imagemBase64, produtoId }) {
+    if (modo === 'ajustar' || modo === 'completar') {
+      if (!imagemBase64) throw recusa('Envie a imagem do banner.', 'banner_ia_sem_imagem');
+      const original = Buffer.from(String(imagemBase64), 'base64');
+      if (!original.length) throw recusa('Envie a imagem do banner.', 'banner_ia_sem_imagem');
+      return { original, imagens: [await this.paraPng(original)], produto: null, comLogo: false };
+    }
+    const loja = (await this.loja(lojaId).get()).data() || {};
+    const imagens = [];
+    const logoUrl = loja.chatProfileImageUrl || loja.chatProfileImage || null;
+    const logo = logoUrl ? await this.baixar(logoUrl).catch(() => null) : null;
+    if (logo) imagens.push(await this.paraPng(logo, 512));
+    let produto = null;
+    if (produtoId) {
+      const documento = await this.loja(lojaId).collection('Products').doc(String(produtoId)).get();
+      if (!documento.exists) throw recusa('Produto não encontrado.', 'banner_ia_produto', 404);
+      const data = documento.data() || {};
+      const fotoUrl = typeof data.images?.[0] === 'string' ? data.images[0] : data.images?.[0]?.fileUrl;
+      const foto = fotoUrl ? await this.baixar(fotoUrl).catch(() => null) : null;
+      if (foto) imagens.push(await this.paraPng(foto));
+      produto = { id: documento.id, nome: data.name || '', preco: precoDoProdutoNoApp(data) };
+    }
+    return { original: null, imagens, produto, comLogo: Boolean(logo) };
+  }
+
+  async chamar({ pedido, qualidade, tamanho, imagens }) {
+    const comum = { model: MODELO_DO_BANNER, prompt: pedido, size: tamanho, quality: qualidade, output_format: 'png', n: OPCOES };
+    let resposta;
+    if (imagens.length) {
+      const corpo = new FormData();
+      Object.entries(comum).forEach(([chave, valor]) => corpo.append(chave, String(valor)));
+      imagens.forEach((imagem, indice) => corpo.append('image[]', new Blob([imagem], { type: 'image/png' }), `entrada-${indice + 1}.png`));
+      resposta = await this.fetcher('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { Authorization: `Bearer ${this.apiKey}` }, body: corpo });
+    } else {
+      resposta = await this.fetcher('https://api.openai.com/v1/images/generations', {
+        method: 'POST', headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(comum),
+      });
+    }
+    const json = await resposta.json().catch(() => ({}));
+    if (!resposta.ok) {
+      const motivo = json?.error?.message ? ` (${String(json.error.message).slice(0, 160)})` : '';
+      throw recusa(`A IA não gerou o banner${motivo}. Nada foi cobrado.`, 'banner_ia_falhou', 502);
+    }
+    const imagensGeradas = (json?.data || []).map((item) => item?.b64_json).filter(Boolean).map((base64) => Buffer.from(base64, 'base64'));
+    if (!imagensGeradas.length) throw recusa('A IA não devolveu o banner. Nada foi cobrado.', 'banner_ia_vazio', 502);
+    return { imagens: imagensGeradas, uso: json.usage || null };
+  }
+
+  // Na medida do tipo, em JPEG. No "completar", a arte original vai por cima, intacta, no meio.
+  async naMedida(gerada, { tipo, modo, original }) {
+    const sharp = await this.sharp();
+    const medida = MEDIDAS_DO_BANNER[tipo];
+    let saida = sharp(gerada, { failOn: 'none' }).resize(medida.largura, medida.altura, { fit: 'cover', position: 'centre' });
+    if (modo === 'completar' && original) {
+      const arte = await sharp(original, { failOn: 'none' }).resize({ width: medida.largura, height: medida.altura, fit: 'inside' }).png().toBuffer();
+      const { width, height } = await sharp(arte).metadata();
+      saida = sharp(await saida.png().toBuffer()).composite([{ input: arte, left: Math.round((medida.largura - width) / 2), top: Math.round((medida.altura - height) / 2) }]);
+    }
+    return saida.jpeg({ quality: 88 }).toBuffer();
+  }
+
+  async gerar(lojaId, { modo, tipo = 'principal', qualidade = 'medium', detalhes = '', imagemBase64 = null, produtoId = null, tema = '' }, ator = {}) {
+    if (!this.apiKey) throw recusa('A IA não está configurada no Core.', 'banner_ia_sem_chave', 503);
+    if (!['ajustar', 'completar', 'criar'].includes(modo)) throw recusa('Modo inválido.', 'banner_ia_modo');
+    if (!MEDIDAS_DO_BANNER[tipo]) throw recusa('Tipo inválido.', 'banner_ia_tipo');
+    if (!QUALIDADES_DO_BANNER.includes(qualidade)) throw recusa('Qualidade inválida.', 'banner_ia_qualidade');
+    if (modo === 'criar' && !produtoId && !String(tema || '').trim()) throw recusa('Escolha um produto ou escreva o tema.', 'banner_ia_sem_base');
+    const entrada = await this.entradas({ modo, lojaId, imagemBase64, produtoId });
+    const pedido = pedidoDoBanner({ modo, tipo, detalhes, produto: entrada.produto, tema, comLogo: entrada.comLogo });
+    const { imagens, uso } = await this.chamar({ pedido, qualidade, tamanho: MEDIDAS_DO_BANNER[tipo].pedido, imagens: entrada.imagens });
+    const quando = this.serverTimestamp();
+    const galeria = this.loja(lojaId).collection('GaleriaDeBanners');
+    const opcoes = [];
+    for (const gerada of imagens.slice(0, OPCOES)) {
+      const final = await this.naMedida(gerada, { tipo, modo, original: entrada.original });
+      const ref = galeria.doc();
+      const url = await gravarNoStorage(this.bucket, `estabelecimentos/${lojaId}/galeriaDeBanners/${ref.id}.jpg`, final, 'image/jpeg');
+      const item = { url, tipo, modo, qualidade, produtoId: entrada.produto?.id || null, criadoEm: quando, por: ator.email || ator.uid || null };
+      await ref.set(item);
+      opcoes.push({ id: ref.id, url, tipo });
+    }
+    const valor = PRECO_DA_GERACAO[qualidade];
+    const custoUsd = custoDeImagemUsd(MODELO_DO_BANNER, uso);
+    await this.loja(lojaId).collection('UsoDeRecursos').doc(randomUUID()).set({
+      recurso: 'bannersComIa', descricao: `Banner com IA · ${ROTULO_DA_QUALIDADE[qualidade]} · ${OPCOES} opções`, valor, qualidade, modo, tipo,
+      opcoes: opcoes.map((opcao) => opcao.id), modelo: MODELO_DO_BANNER, custoUsd, criadoEm: quando, por: ator.email || ator.uid || null, porNome: ator.nome || null,
+    });
+    return { opcoes, valor };
+  }
+
+  async galeria(lojaId) {
+    const snapshot = await this.loja(lojaId).collection('GaleriaDeBanners').orderBy('criadoEm', 'desc').limit(200).get();
+    return snapshot.docs.map((documento) => {
+      const data = documento.data() || {};
+      const criado = typeof data.criadoEm?.toDate === 'function' ? data.criadoEm.toDate() : (data.criadoEm ? new Date(data.criadoEm) : null);
+      return { id: documento.id, url: data.url, tipo: data.tipo || 'principal', criadoEm: criado ? criado.toISOString() : null };
+    });
+  }
+
+  async removerDaGaleria(lojaId, id) {
+    const ref = this.loja(lojaId).collection('GaleriaDeBanners').doc(String(id));
+    const documento = await ref.get();
+    if (!documento.exists) throw recusa('Banner não encontrado na galeria.', 'galeria_nao_encontrado', 404);
+    await ref.delete();
+    await this.bucket?.file(`estabelecimentos/${lojaId}/galeriaDeBanners/${documento.id}.jpg`).delete().catch(() => {});
+    return { id: documento.id };
+  }
+
+  // A imagem da galeria, para virar banner (o Core cria pelo mesmo caminho do "Criar novo").
+  async imagemDaGaleria(lojaId, id) {
+    const documento = await this.loja(lojaId).collection('GaleriaDeBanners').doc(String(id)).get();
+    if (!documento.exists) throw recusa('Banner não encontrado na galeria.', 'galeria_nao_encontrado', 404);
+    const [conteudo] = await this.bucket.file(`estabelecimentos/${lojaId}/galeriaDeBanners/${documento.id}.jpg`).download();
+    return { conteudo, tipo: documento.data()?.tipo || 'principal' };
+  }
+
+  // Uso do mes para a loja: sem o custo em dolar (so o Admin ve).
+  async usoDoMes(lojaId, agora = new Date()) {
+    const inicio = new Date(agora.getFullYear(), agora.getMonth(), 1);
+    const snapshot = await this.loja(lojaId).collection('UsoDeRecursos').where('criadoEm', '>=', inicio).orderBy('criadoEm', 'desc').get();
+    const itens = snapshot.docs.map((documento) => {
+      const data = documento.data() || {};
+      const criado = typeof data.criadoEm?.toDate === 'function' ? data.criadoEm.toDate() : new Date(data.criadoEm);
+      return { id: documento.id, descricao: data.descricao || '', valor: Number(data.valor) || 0, por: data.porNome || data.por || '', criadoEm: criado.toISOString() };
+    });
+    return { itens, total: itens.reduce((soma, item) => soma + item.valor, 0) };
+  }
+}

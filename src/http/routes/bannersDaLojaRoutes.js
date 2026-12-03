@@ -28,8 +28,57 @@ const levaParaSchema = z.discriminatedUnion('tipo', [
 ]);
 const alterarNaLojaSchema = alterarBannerSchema.extend({ levaPara: levaParaSchema.optional() }).strict();
 
-export function createBannersDaLojaRoutes({ bannersDaLoja, bannersPorTipo = null, requirePermission, accountForRequest }) {
+// Banners com IA e Galeria (mockup aprovado em 03/12).
+const gerarComIaSchema = z.object({
+  modo: z.enum(['ajustar', 'completar', 'criar']),
+  tipo: z.enum(['principal', 'popup']).default('principal'),
+  qualidade: z.enum(['low', 'medium', 'high']).default('medium'),
+  detalhes: z.string().max(400).optional().default(''),
+  imagemBase64: z.string().max(4_000_000).optional(),
+  produtoId: z.string().min(1).max(120).regex(/^[^/]+$/).optional(),
+  tema: z.string().max(400).optional().default(''),
+}).strict();
+const usarDaGaleriaSchema = z.object({ tipo: z.enum(['principal', 'popup']), inicio: z.string().min(1).max(40), fim: z.string().min(1).max(40) }).strict();
+const atorDaLoja = (request) => ({ uid: request.auth?.uid || null, email: request.auth?.email || null, nome: request.auth?.name || null });
+
+export function createBannersDaLojaRoutes({ bannersDaLoja, bannersPorTipo = null, bannerComIa = null, recursosDaLoja = null, requirePermission, accountForRequest }) {
   const router = Router();
+
+  if (bannerComIa) {
+    // Sem o recurso contratado (ou em bonus), a loja nao gera (409, recurso_nao_contratado).
+    const exigirRecurso = async (lojaId) => { if (recursosDaLoja) await recursosDaLoja.exigir(lojaId, 'bannersComIa'); };
+
+    router.post('/ia/gerar', requirePermission('settings.edit'), asyncHandler(async (request, response) => {
+      const pedido = gerarComIaSchema.parse(request.body || {});
+      const { establishmentId } = await accountForRequest(request);
+      await exigirRecurso(establishmentId);
+      response.json({ data: await bannerComIa.gerar(establishmentId, pedido, atorDaLoja(request)) });
+    }));
+
+    router.get('/galeria', asyncHandler(async (request, response) => {
+      const { establishmentId } = await accountForRequest(request);
+      response.json({ data: await bannerComIa.galeria(establishmentId) });
+    }));
+
+    router.delete('/galeria/:bannerId', requirePermission('settings.edit'), asyncHandler(async (request, response) => {
+      const { bannerId } = idSchema.parse(request.params);
+      const { establishmentId } = await accountForRequest(request);
+      response.json({ data: await bannerComIa.removerDaGaleria(establishmentId, bannerId) });
+    }));
+
+    // "Usar": a imagem da galeria vira um banner do tipo escolhido, pelo mesmo caminho do "Criar novo".
+    if (bannersPorTipo) {
+      router.post('/galeria/:bannerId/usar', requirePermission('settings.edit'), asyncHandler(async (request, response) => {
+        const { bannerId } = idSchema.parse(request.params);
+        const { tipo, inicio, fim } = usarDaGaleriaSchema.parse(request.body || {});
+        const { establishmentId } = await accountForRequest(request);
+        if (tipo === 'popup' && recursosDaLoja) await recursosDaLoja.exigir(establishmentId, 'popup');
+        const { conteudo } = await bannerComIa.imagemDaGaleria(establishmentId, bannerId);
+        const banner = await bannersPorTipo.criar(establishmentId, tipo, conteudo, 'image/jpeg', { inicio, fim }, { noLimite: 'desligar', exigirDestino: true });
+        response.status(201).json({ data: banner });
+      }));
+    }
+  }
 
   if (bannersPorTipo) {
     // Os banners da loja por tipo, com ligados sobre o limite (sem os encerrados, como o Admin).
@@ -65,6 +114,8 @@ export function createBannersDaLojaRoutes({ bannersDaLoja, bannersPorTipo = null
     router.post('/por-tipo', requirePermission('settings.edit'), corpoDeImagem, asyncHandler(async (request, response) => {
       const { tipo, inicio, fim } = novoPorTipoSchema.parse(request.query);
       const { establishmentId } = await accountForRequest(request);
+      // Recursos contratados (Thay, 03/12): popup so com o recurso Popup ligado.
+      if (tipo === 'popup' && recursosDaLoja) await recursosDaLoja.exigir(establishmentId, 'popup');
       const banner = await bannersPorTipo.criar(establishmentId, tipo, request.body, request.headers['content-type'], { inicio, fim }, { noLimite: 'desligar', exigirDestino: true });
       response.status(201).json({ data: banner });
     }));

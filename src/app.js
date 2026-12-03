@@ -8,6 +8,7 @@ import { createAppUsuarioRoutes } from './http/routes/appUsuarioRoutes.js';
 import { createAppDoClienteDaLojaRoutes } from './http/routes/appDoClienteDaLojaRoutes.js';
 import { createAparenciaDaLojaRoutes } from './http/routes/aparenciaDaLojaRoutes.js';
 import { createBannersDaLojaRoutes } from './http/routes/bannersDaLojaRoutes.js';
+import { createRecursosDaLojaRoutes } from './http/routes/recursosDaLojaRoutes.js';
 import { createEntregaDaLojaRoutes } from './http/routes/entregaDaLojaRoutes.js';
 import { createFormasDePagamentoRoutes } from './http/routes/formasDePagamentoRoutes.js';
 import { createSafrapayDaLojaRoutes } from './http/routes/safrapayDaLojaRoutes.js';
@@ -94,6 +95,8 @@ export function createApp({
   linhaDoMes = null,
   bancoDeFotos = null,
   conferirAgenda = null,
+  bannerComIa = null,
+  recursosDaLoja = null,
 }) {
   const app = express();
   // Barreira de escrita por chave de permissao, com cache por token.
@@ -220,7 +223,7 @@ export function createApp({
     '/api/coupons',
     createFirebaseAuthMiddleware({ required: true }),
     sessaoWeb,
-    createCouponRoutes({ manageCoupons, requirePermission, accountForRequest }),
+    createCouponRoutes({ manageCoupons, requirePermission, accountForRequest, recursosDaLoja }),
   );
   // Historico do produto da propria loja, lido do Log das acoes da equipe (cola 65, item 3.5).
   if (historicoDoProduto) {
@@ -264,8 +267,17 @@ export function createApp({
     '/api/loja/banners',
     createFirebaseAuthMiddleware({ required: true }),
     sessaoWeb,
-    createBannersDaLojaRoutes({ bannersDaLoja, bannersPorTipo: bannersNoAdmin, requirePermission, accountForRequest }),
+    createBannersDaLojaRoutes({ bannersDaLoja, bannersPorTipo: bannersNoAdmin, bannerComIa, recursosDaLoja, requirePermission, accountForRequest }),
   );
+  // Ajustes > Plano e cobranca (Thay, 03/12): recursos contratados e uso do mes.
+  if (recursosDaLoja) {
+    app.use(
+      '/api/loja/recursos',
+      createFirebaseAuthMiddleware({ required: true }),
+      sessaoWeb,
+      createRecursosDaLojaRoutes({ recursosDaLoja, requirePermission, accountForRequest }),
+    );
+  }
   // Entregadores com o celular, que so o Core le e grava (entregadoresPrivado).
   app.use(
     '/api/loja/entregadores',
@@ -356,6 +368,7 @@ export function createApp({
       integradorDaLoja,
       sessoesWeb,
       bancoDeFotos,
+      recursosDaLoja,
     }),
   );
 
