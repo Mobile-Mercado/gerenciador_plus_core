@@ -379,6 +379,19 @@ service cloud.firestore {
       match /Products/{productId} {
         allow read: if request.auth != null;
         allow write: if hasPermission(estabId, 'products.edit');
+        // Separação (cola do Thay B57-18e, item 2): "Tirar produto do app até repor" e "Excluir
+        // produto que não vendemos mais" gravam só isActive ou isTrashed e a marca da equipe, sem
+        // precisar de "Editar produto". Nome, preço e estoque continuam só com products.edit.
+        // O desfazer do "Até repor" grava isTrashed: false junto (cola B57-18i, item 6): num
+        // produto sem o campo, o campo que falta conta como false; isTrashed nunca vira true aqui.
+        allow update: if hasPermission(estabId, 'requests.hide_until_restock')
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['isActive', 'isTrashed', 'retiradoPelaEquipe'])
+          && request.resource.data.get('isTrashed', false) == false
+          && resource.data.get('isTrashed', false) == false;
+        allow update: if hasPermission(estabId, 'requests.trash_discontinued')
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['isTrashed', 'retiradoPelaEquipe']);
       }
 
       match /Products/{productId}/barCode/{codeId} {
@@ -481,9 +494,15 @@ service cloud.firestore {
         allow read: if isAdminOf(estabId);
         allow create: if isAdminOf(estabId)
           && request.resource.data.keys().hasOnly(['em', 'quem', 'tela', 'acao', 'alvo', 'antes',
-            'depois', 'origem', 'versaoDoApp', 'aparelho', 'autor'])
+            'depois', 'origem', 'versaoDoApp', 'aparelho', 'autor', 'emNoAparelho'])
           && request.resource.data.origem == 'app'
           && request.resource.data.em == request.time
+          // Hora da acao no aparelho (cola do Thay B57-18n, item 1): opcional; quando vem, e uma
+          // data entre 7 dias antes e 5 minutos depois da chegada ao banco (em).
+          && (!('emNoAparelho' in request.resource.data)
+            || (request.resource.data.emNoAparelho is timestamp
+              && request.resource.data.emNoAparelho <= request.time + duration.value(5, 'm')
+              && request.resource.data.emNoAparelho >= request.time - duration.value(7, 'd')))
           && request.resource.data.acao is string
           && request.resource.data.tela is string
           && (!('autor' in request.resource.data) || request.resource.data.autor is map);
