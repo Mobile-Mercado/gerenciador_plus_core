@@ -110,13 +110,15 @@ export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema
     // Ordem das imagens enviadas (entradas): logo, foto do produto, referencia.
     const ordem = [comLogo && 'a logo da loja', produto && 'a foto do produto', comReferencia && 'uma referência de estilo'].filter(Boolean);
     if (ordem.length > 1) partes.push(`Imagens enviadas, nesta ordem: ${ordem.join(', ')}.`);
-    const layout = layoutComLogo({ logo: comLogo ? logo : 'sem', posicao, comProduto: Boolean(produto) });
+    const layout = tipo === 'popup' ? { posicao, ladoALado: false } : layoutComLogo({ logo: comLogo ? logo : 'sem', posicao, comProduto: Boolean(produto) });
     if (produto) {
       partes.push(`Destaque o produto "${produto.nome}" usando a foto enviada, com o preço exatamente assim: "${reais(produto.preco)}". Não escreva outro preço nem outro nome de produto.`);
       partes.push(`Coloque o produto ${POSICOES_DO_PRODUTO[layout.posicao] || POSICOES_DO_PRODUTO.centro} do banner${layout.ladoALado ? ', ao lado da logo, sem sobrepor' : ''}.`);
     }
     if (tema) partes.push(`Tema da campanha: ${tema}.`);
-    if (comLogo && TEXTO_DA_LOGO[logo]) partes.push(TEXTO_DA_LOGO[logo]);
+    // O mockup das medidas da logo e do Principal; no popup (vertical) a logo fica so num canto, sem medida.
+    if (comLogo && tipo === 'popup') partes.push(`Use a logo da loja no canto superior ${logo === 'cantoEsquerdo' ? 'esquerdo' : 'direito'} do banner.`);
+    else if (comLogo && TEXTO_DA_LOGO[logo]) partes.push(TEXTO_DA_LOGO[logo]);
     if (!comLogo) partes.push('Não coloque logo.');
     if (comReferencia) partes.push('A referência enviada serve só de inspiração: use as cores, a composição e o clima dela. Não copie textos, logos, marcas nem produtos da referência.');
     partes.push('Textos em português do Brasil, sem erros de ortografia.');
@@ -244,6 +246,7 @@ export class BannerComIa {
     if (!LOGOS_DO_BANNER.includes(logo)) throw recusa('Lugar da logo inválido.', 'banner_ia_logo');
     // Antes de baixar ou cobrar: com produto, a logo grande no centro nao cabe.
     if (modo === 'criar') layoutComLogo({ logo, posicao, comProduto: Boolean(produtoId) });
+    if (modo === 'criar' && tipo === 'popup' && logo.startsWith('grande')) throw recusa('No popup, a logo fica num canto.', 'banner_ia_logo');
     if (!MEDIDAS_DO_BANNER[tipo]) throw recusa('Tipo inválido.', 'banner_ia_tipo');
     if (!QUALIDADES_DO_BANNER.includes(qualidade)) throw recusa('Qualidade inválida.', 'banner_ia_qualidade');
     // Tela nova (03/12): no tema, a epoca escolhida vem em `tema` e a descricao em `detalhes`; basta uma.
