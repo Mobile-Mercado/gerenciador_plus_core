@@ -8,7 +8,7 @@ import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
 const AGORA = new Date('2026-12-03T15:00:00Z');
 
 test('recursos: lista com "em breve"; preco padrao R$ 1,00', async () => {
-  assert.deepEqual(RECURSOS.filter((r) => r.emBreve).map((r) => r.id), ['listaDeCompras', 'pushPromocional', 'relatorioParaClientes']);
+  assert.deepEqual(RECURSOS.filter((r) => r.emBreve).map((r) => r.id), ['listaDeCompras', 'notificacoesClientes', 'relatorioParaClientes']);
   const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1' } });
   const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
   const precos = await recursos.precos();

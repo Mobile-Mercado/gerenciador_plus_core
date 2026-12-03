@@ -43,6 +43,7 @@ import { UpdateImplantationApprovalUseCase } from './application/implantacao/Upd
 import { ManageWebNotifications } from './application/notifications/ManageWebNotifications.js';
 import { env } from './config/env.js';
 import { FirebaseWebNotificationGateway } from './infra/firebase/FirebaseWebNotificationGateway.js';
+import { FirebasePushDosClientes } from './infra/firebase/FirebasePushDosClientes.js';
 import { FirestoreDailyAiInsightRepository } from './infra/firebase/FirestoreDailyAiInsightRepository.js';
 import { FirestoreCouponRepository } from './infra/firebase/FirestoreCouponRepository.js';
 import { FirestoreEstablishmentAccessRepository } from './infra/firebase/FirestoreEstablishmentAccessRepository.js';
@@ -193,6 +194,7 @@ const app = createApp({
   // Banners com IA e recursos contratados (Thay, 03/12).
   bannerComIa: new BannerComIa({ apiKey: env.OPENAI_API_KEY, firestore, bucket: getStorageBucket(env.STORAGE_BUCKET) }),
   recursosDaLoja: new RecursosDaLoja({ firestore }),
+  pushDosClientes: new FirebasePushDosClientes(),
   bannersDaLoja: new BannersDaLoja({
     firestore,
     bucket: getStorageBucket(env.STORAGE_BUCKET),
