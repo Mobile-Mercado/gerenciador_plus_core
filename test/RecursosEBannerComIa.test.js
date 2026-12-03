@@ -123,6 +123,10 @@ test('banner com IA: lugar da logo, produto empurrado pela logo, sem logo e refe
   assert.match(comReferencia, /nesta ordem: a logo da loja, a foto do produto, uma referência de estilo/);
   assert.match(comReferencia, /Não copie textos, logos, marcas nem produtos da referência/);
   assert.match(pedidoDoBanner({ modo: 'melhorar', tipo: 'principal' }), /Melhore este banner/);
+  // Popup: a logo so num canto, sem as medidas do Principal.
+  const popup = pedidoDoBanner({ modo: 'criar', tipo: 'popup', tema: 'Natal', comLogo: true, logo: 'cantoDireito' });
+  assert.match(popup, /logo da loja no canto superior direito do banner\./);
+  assert.doesNotMatch(popup, /metade da altura/);
 });
 
 test('banner com IA: sem logo nao baixa a logo; referencia vai junto; melhorar usa a imagem do banner', async () => {
@@ -150,4 +154,5 @@ test('banner com IA: sem logo nao baixa a logo; referencia vai junto; melhorar u
   await assert.rejects(ia.gerar('l1', { modo: 'melhorar', qualidade: 'low' }), (falha) => falha.code === 'banner_ia_sem_imagem');
   await assert.rejects(ia.gerar('l1', { modo: 'criar', qualidade: 'low', produtoId: 'p1', logo: 'grandeCentro' }), (falha) => falha.code === 'banner_ia_logo_produto');
   await assert.rejects(ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'x', logo: 'meio' }), (falha) => falha.code === 'banner_ia_logo');
+  await assert.rejects(ia.gerar('l1', { modo: 'criar', tipo: 'popup', qualidade: 'low', tema: 'x', logo: 'grandeEsquerda' }), (falha) => falha.code === 'banner_ia_logo');
 });
