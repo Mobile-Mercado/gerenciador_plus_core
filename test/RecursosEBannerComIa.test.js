@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { RECURSOS, RecursosDaLoja, primeiroDoMesSeguinte, situacaoDoRecurso } from '../src/application/loja/RecursosDaLoja.js';
+import { BannerComIa, PRECO_DA_GERACAO, pedidoDoBanner, precoDoProdutoNoApp } from '../src/application/loja/BannerComIa.js';
+import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
+
+// Recursos contratados e banners com IA (Thay, 03/12).
+const AGORA = new Date('2026-12-03T15:00:00Z');
+
+test('recursos: lista com "em breve"; preco padrao R$ 1,00', async () => {
+  assert.deepEqual(RECURSOS.filter((r) => r.emBreve).map((r) => r.id), ['listaDeCompras', 'pushPromocional', 'relatorioParaClientes']);
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1' } });
+  const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
+  const precos = await recursos.precos();
+  assert.ok(Object.values(precos).every((preco) => preco === 1));
+});
+
+test('situacao: bonus vale ate o dia e volta a cobrar no dia seguinte; virada; livre; em breve', () => {
+  const popup = RECURSOS.find((r) => r.id === 'popup');
+  assert.equal(situacaoDoRecurso(popup, { bonusAte: '2027-03-02T12:00:00Z' }, { agora: AGORA }).situacao, 'bonus');
+  const vencido = situacaoDoRecurso(popup, { bonusAte: '2026-12-01T12:00:00Z' }, { agora: AGORA });
+  assert.equal(vencido.situacao, 'contratado');
+  assert.equal(vencido.cobrancaDesde, '2026-12-02T00:00:00.000Z');
+  assert.equal(situacaoDoRecurso(popup, null, { usaHoje: true, agora: AGORA }).virada, true);
+  assert.equal(situacaoDoRecurso(popup, null, { agora: AGORA }).situacao, 'livre');
+  assert.equal(situacaoDoRecurso(popup, { situacao: 'desligado', bonusAte: '2027-03-02T12:00:00Z' }, { agora: AGORA }).ligado, false);
+  assert.equal(situacaoDoRecurso(RECURSOS.find((r) => r.emBreve), null, { agora: AGORA }).situacao, 'emBreve');
+  assert.equal(primeiroDoMesSeguinte(AGORA).toISOString(), '2027-01-01T00:00:00.000Z');
+});
+
+test('contratar liga na hora com cobranca no mes seguinte; agenda grava scheduling.contracted; em breve recusa', async () => {
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1' } });
+  const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
+  await assert.rejects(recursos.exigir('l1', 'popup'), (falha) => falha.statusCode === 409);
+  const popup = await recursos.contratar('l1', 'popup', { email: 'dono@loja' });
+  assert.equal(popup.situacao, 'contratado');
+  assert.equal(popup.cobrancaDesde, '2027-01-01T00:00:00.000Z');
+  await recursos.exigir('l1', 'popup');
+  await recursos.contratar('l1', 'agendamento');
+  const loja = (await banco.collection('estabelecimentos').doc('l1').get()).data();
+  assert.equal(loja.scheduling.contracted, true);
+  await assert.rejects(recursos.contratar('l1', 'listaDeCompras'), (falha) => falha.statusCode === 409);
+});
+
+test('Admin: bonus ate 02/03/2027, desligar e virada, com historico so no Admin', async () => {
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1' } });
+  const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
+  const bonus = await recursos.alterarNoAdmin('l1', 'cupons', { bonusAte: '2027-03-02' }, { email: 'thay@mobile' });
+  assert.equal(bonus.situacao, 'bonus');
+  assert.equal(bonus.historico[0].acao, 'bônus grátis até 2027-03-02');
+  const daLoja = (await recursos.listar('l1')).find((r) => r.id === 'cupons');
+  assert.equal(daLoja.historico, undefined, 'a loja nao ve o historico');
+  const desligado = await recursos.alterarNoAdmin('l1', 'cupons', { ligado: false });
+  assert.equal(desligado.ligado, false);
+  const virada = await recursos.alterarNoAdmin('l1', 'popup', { virada: 'contratado' });
+  assert.equal(virada.situacao, 'contratado');
+  await assert.rejects(recursos.salvarPrecos({ popup: -1 }), (falha) => falha.statusCode === 400);
+  assert.equal((await recursos.salvarPrecos({ popup: 29.9 })).popup, 29.9);
+});
+
+test('banner com IA: precos 1/2/3, pedido com o preco do cadastro e sem inventar texto', () => {
+  assert.deepEqual(PRECO_DA_GERACAO, { low: 1, medium: 2, high: 3 });
+  assert.equal(precoDoProdutoNoApp({ currentPrice: 9.9, promotionalPrice: 7.5 }, AGORA.getTime()), 7.5);
+  const criar = pedidoDoBanner({ modo: 'criar', tipo: 'principal', produto: { nome: 'Creme de Leite 200 g', preco: 2.69 }, comLogo: true });
+  assert.match(criar, /"R\$ 2,69"/);
+  assert.match(criar, /logo da loja/);
+  assert.match(pedidoDoBanner({ modo: 'ajustar', tipo: 'principal' }), /Não invente nem altere nenhum texto/);
+  assert.match(pedidoDoBanner({ modo: 'completar', tipo: 'principal' }), /Complete apenas o fundo/);
+});
+
+test('banner com IA: gera 3 opcoes, grava na galeria e lanca o uso do mes (custo so para o Admin)', async () => {
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1' } });
+  const salvos = [];
+  const bucket = { name: 'b', file: (caminho) => ({ save: async () => { salvos.push(caminho); } }) };
+  const corpos = [];
+  const fetcher = async (url, opcoes) => {
+    corpos.push(JSON.parse(opcoes.body));
+    return { ok: true, json: async () => ({ data: [1, 2, 3].map(() => ({ b64_json: Buffer.from('png').toString('base64') })), usage: { output_tokens: 1000 } }) };
+  };
+  const sharp = () => {
+    const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, toBuffer: async () => Buffer.from('jpg') };
+    return cadeia;
+  };
+  const ia = new BannerComIa({ apiKey: 'k', firestore: banco, bucket, fetcher, sharp, serverTimestamp: () => AGORA });
+  const resultado = await ia.gerar('l1', { modo: 'criar', tipo: 'principal', qualidade: 'medium', tema: 'semana do hortifrúti' }, { email: 'dono@loja', nome: 'Dono' });
+  assert.equal(resultado.opcoes.length, 3);
+  assert.equal(resultado.valor, 2);
+  assert.equal(corpos[0].n, 3);
+  assert.equal(salvos.length, 3);
+  const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
+  const daLoja = await recursos.usoDoMes('l1');
+  assert.equal(daLoja.total, 2);
+  assert.equal(daLoja.itens[0].custoUsd, undefined);
+  assert.ok('custoUsd' in (await recursos.usoDoMes('l1', { paraAdmin: true })).itens[0]);
+  await assert.rejects(ia.gerar('l1', { modo: 'criar', qualidade: 'low' }), (falha) => falha.code === 'banner_ia_sem_base');
+});

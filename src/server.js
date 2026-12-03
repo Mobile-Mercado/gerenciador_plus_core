@@ -16,6 +16,8 @@ import { ImagensDaLoja } from './application/cadastro/ImagensDaLoja.js';
 import { JornadaDoCadastro } from './application/cadastro/JornadaDoCadastro.js';
 import { LimiteDeTentativas } from './application/cadastro/LimiteDeTentativas.js';
 import { BannersDaLoja } from './application/loja/BannersDaLoja.js';
+import { BannerComIa } from './application/loja/BannerComIa.js';
+import { RecursosDaLoja } from './application/loja/RecursosDaLoja.js';
 import { AppDoClienteDaLoja } from './application/loja/AppDoClienteDaLoja.js';
 import { AparenciaDaLoja } from './application/loja/AparenciaDaLoja.js';
 import { ConjuntosDeIcones } from './application/admin/ConjuntosDeIcones.js';
@@ -188,6 +190,9 @@ const app = createApp({
   dadosDoAdmin: new DadosDoAdmin({ firestore }),
   firestore,
   registrarAcaoDoAdmin: (registro) => registrarAcaoDoAdmin(firestore, registro),
+  // Banners com IA e recursos contratados (Thay, 03/12).
+  bannerComIa: new BannerComIa({ apiKey: env.OPENAI_API_KEY, firestore, bucket: getStorageBucket(env.STORAGE_BUCKET) }),
+  recursosDaLoja: new RecursosDaLoja({ firestore }),
   bannersDaLoja: new BannersDaLoja({
     firestore,
     bucket: getStorageBucket(env.STORAGE_BUCKET),

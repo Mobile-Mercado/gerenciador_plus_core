@@ -115,8 +115,10 @@ const updateCouponSchema = z.preprocess(descontoZeroDoFreteGratis, z.object({
 
 // A loja vem da conta da requisicao (accountForRequest): dono, funcionario com adminOf e Admin da
 // plataforma na loja escolhida (C5.2, 13/10/2026).
-export function createCouponRoutes({ manageCoupons, requirePermission, accountForRequest }) {
+export function createCouponRoutes({ manageCoupons, requirePermission, accountForRequest, recursosDaLoja = null }) {
   const router = Router();
+  // Recursos contratados (Thay, 03/12): criar cupom so com o recurso Cupons ligado.
+  const exigirCupons = async (request) => { if (recursosDaLoja) await recursosDaLoja.exigir((await accountForRequest(request)).establishmentId, 'cupons'); };
   const lojaDaRequisicao = async (request) => (await accountForRequest(request)).establishmentId;
 
   router.get(
@@ -170,6 +172,7 @@ export function createCouponRoutes({ manageCoupons, requirePermission, accountFo
     requirePermission('coupons.manage'),
     asyncHandler(async (request, response) => {
       const payload = createCouponSchema.parse(request.body);
+      await exigirCupons(request);
       // Quem criou (RP-62, D.4): o nome vem da conta da requisicao, nunca do corpo.
       const conta = await accountForRequest(request);
       const result = await manageCoupons.createCoupon({

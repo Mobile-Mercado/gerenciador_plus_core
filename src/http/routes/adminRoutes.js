@@ -137,9 +137,42 @@ export function createAdminRoutes({
   manageImplantationPipelines, jornadaDeEntrada = null, entregaDaLoja = null, appDoClienteDaLoja = null,
   formasDePagamento = null, instalacoesDosApps = null, conjuntosDeIcones = null, iconesComIa = null, aparenciaDaLoja = null,
   aparenciaDaHome = null, bannersNoAdmin = null, alertasDoAdmin = null, integradorDaLoja = null, sessoesWeb = null,
-  bancoDeFotos = null,
+  bancoDeFotos = null, recursosDaLoja = null,
 }) {
   const router = Router();
+
+  // ===== Recursos contratados (Thay, 03/12) =====
+  // Precos de todos os recursos (padrao R$ 1,00) e, por loja: ligar, desligar, bonus gratis e virada.
+  if (recursosDaLoja) {
+    const precosSchema = z.object({ precos: z.record(z.string().max(60), z.number().min(0).max(100000)) }).strict();
+    const recursoDaLojaSchema = z.object({
+      ligado: z.boolean().optional(),
+      bonusAte: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      virada: z.enum(['contratado', 'bonus']).optional(),
+    }).strict();
+    router.get('/recursos', asyncHandler(async (_request, response) => {
+      response.json({ data: { precos: await recursosDaLoja.precos() } });
+    }));
+    router.put('/recursos/precos', asyncHandler(async (request, response) => {
+      const { precos } = precosSchema.parse(request.body || {});
+      const salvos = await recursosDaLoja.salvarPrecos(precos);
+      response.locals.auditoria = { acao: 'recursos_precos', precos: salvos };
+      response.json({ data: { precos: salvos } });
+    }));
+    router.get('/estabelecimentos/:lojaId/recursos', asyncHandler(async (request, response) => {
+      const lojaId = String(request.params.lojaId || '');
+      const [recursos, uso] = await Promise.all([recursosDaLoja.listar(lojaId, { paraAdmin: true }), recursosDaLoja.usoDoMes(lojaId, { paraAdmin: true })]);
+      response.json({ data: { recursos, uso } });
+    }));
+    router.patch('/estabelecimentos/:lojaId/recursos/:recursoId', asyncHandler(async (request, response) => {
+      const lojaId = String(request.params.lojaId || '');
+      const recursoId = String(request.params.recursoId || '');
+      const entrada = recursoDaLojaSchema.parse(request.body || {});
+      const recurso = await recursosDaLoja.alterarNoAdmin(lojaId, recursoId, entrada, { uid: request.auth?.uid || null, email: request.auth?.email || null });
+      response.locals.auditoria = { acao: 'recurso_da_loja', lojaId, recursoId, ...entrada };
+      response.json({ data: recurso });
+    }));
+  }
 
   // ===== Cadastro de fotos (cola B57-23, item 1, e B57-23a, itens 1 e 2) =====
   // Abas "Adicionadas por lojistas (fora do banco)" e "Atualizacoes dos lojistas". Leitura paginada
