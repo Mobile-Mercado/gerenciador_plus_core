@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RECURSOS, RecursosDaLoja, primeiroDoMesSeguinte, situacaoDoRecurso } from '../src/application/loja/RecursosDaLoja.js';
-import { BannerComIa, PRECO_DA_GERACAO, pedidoDoBanner, precoDoProdutoNoApp } from '../src/application/loja/BannerComIa.js';
+import { BannerComIa, PRECO_DA_GERACAO, layoutComLogo, pedidoDoBanner, precoDoProdutoNoApp } from '../src/application/loja/BannerComIa.js';
 import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
 
 // Recursos contratados e banners com IA (Thay, 03/12).
@@ -66,6 +66,12 @@ test('banner com IA: precos 1/2/3, pedido com o preco do cadastro e sem inventar
   assert.match(criar, /logo da loja/);
   assert.match(pedidoDoBanner({ modo: 'ajustar', tipo: 'principal' }), /Não invente nem altere nenhum texto/);
   assert.match(pedidoDoBanner({ modo: 'completar', tipo: 'principal' }), /Complete apenas o fundo/);
+  // Revisao de 03/12: sem pedir fundo livre (virava faixa branca), fundo ate as bordas, posicao do produto.
+  const principal = pedidoDoBanner({ modo: 'ajustar', tipo: 'principal' });
+  assert.doesNotMatch(principal, /fundo livre/);
+  assert.match(principal, /continua até todas as bordas/);
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', produto: { nome: 'Café', preco: 18.9 }, posicao: 'direita' }), /produto à direita do banner/);
+  assert.match(pedidoDoBanner({ modo: 'ajustar', tipo: 'principal', direcao: 'Layout desta opção: X.' }), /Layout desta opção: X\./);
 });
 
 test('banner com IA: gera 3 opcoes, grava na galeria e lanca o uso do mes (custo so para o Admin)', async () => {
@@ -85,7 +91,10 @@ test('banner com IA: gera 3 opcoes, grava na galeria e lanca o uso do mes (custo
   const resultado = await ia.gerar('l1', { modo: 'criar', tipo: 'principal', qualidade: 'medium', tema: 'semana do hortifrúti' }, { email: 'dono@loja', nome: 'Dono' });
   assert.equal(resultado.opcoes.length, 3);
   assert.equal(resultado.valor, 2);
-  assert.equal(corpos[0].n, 3);
+  // Revisao de 03/12: uma chamada por opcao, cada uma com a sua direcao.
+  assert.equal(corpos.length, 3);
+  assert.ok(corpos.every((corpo) => corpo.n === 1));
+  assert.equal(new Set(corpos.map((corpo) => corpo.prompt)).size, 3);
   assert.equal(salvos.length, 3);
   const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
   const daLoja = await recursos.usoDoMes('l1');
@@ -93,4 +102,94 @@ test('banner com IA: gera 3 opcoes, grava na galeria e lanca o uso do mes (custo
   assert.equal(daLoja.itens[0].custoUsd, undefined);
   assert.ok('custoUsd' in (await recursos.usoDoMes('l1', { paraAdmin: true })).itens[0]);
   await assert.rejects(ia.gerar('l1', { modo: 'criar', qualidade: 'low' }), (falha) => falha.code === 'banner_ia_sem_base');
+  // So a descricao, sem epoca: vale.
+  assert.equal((await ia.gerar('l1', { modo: 'criar', qualidade: 'low', detalhes: 'fundo verde, frete grátis' })).opcoes.length, 3);
+});
+
+// Mockup aprovado em 03/12: lugar da logo, referencia e "melhorar".
+test('banner com IA: lugar da logo, produto empurrado pela logo, sem logo e referencia', () => {
+  const produto = { nome: 'Café', preco: 18.9 };
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal', comLogo: true, logo: 'grandeCentro' }), /80% da altura do banner, no centro do banner, centralizada na horizontal e na vertical/);
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal', comLogo: true, logo: 'cantoEsquerdo' }), /canto superior esquerdo, com metade da altura/);
+  // Logo grande a esquerda leva o produto para a direita, e vice-versa.
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', produto, comLogo: true, logo: 'grandeEsquerda', posicao: 'esquerda' }), /produto à direita do banner/);
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', produto, comLogo: true, logo: 'grandeDireita', posicao: 'direita' }), /produto à esquerda do banner/);
+  // Logo no canto do mesmo lado: o produto fica ao lado dela.
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', produto, comLogo: true, logo: 'cantoDireito', posicao: 'direita' }), /à direita do banner, ao lado da logo/);
+  assert.throws(() => layoutComLogo({ logo: 'grandeCentro', comProduto: true }), (falha) => falha.code === 'banner_ia_logo_produto');
+  const semLogo = pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal', comLogo: false, logo: 'sem' });
+  assert.match(semLogo, /Não coloque logo/);
+  const comReferencia = pedidoDoBanner({ modo: 'criar', tipo: 'principal', produto, comLogo: true, comReferencia: true });
+  assert.match(comReferencia, /nesta ordem: a logo da loja, a foto do produto, uma referência de estilo/);
+  assert.match(comReferencia, /Não copie textos, logos, marcas nem produtos da referência/);
+  assert.match(pedidoDoBanner({ modo: 'melhorar', tipo: 'principal' }), /Melhore este banner/);
+  // Popup: a logo so num canto, sem as medidas do Principal.
+  const popup = pedidoDoBanner({ modo: 'criar', tipo: 'popup', tema: 'Natal', comLogo: true, logo: 'cantoDireito' });
+  assert.match(popup, /logo da loja no canto superior direito do banner\./);
+  assert.doesNotMatch(popup, /metade da altura/);
+});
+
+test('banner com IA: sem logo nao baixa a logo; referencia vai junto; melhorar usa a imagem do banner', async () => {
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1', chatProfileImageUrl: 'https://x/logo.png' } });
+  const bucket = { name: 'b', file: () => ({ save: async () => {} }) };
+  const baixados = [];
+  const enviadas = [];
+  const fetcher = async (url, opcoes) => {
+    if (!opcoes) { baixados.push(url); return { ok: true, arrayBuffer: async () => new TextEncoder().encode('img').buffer }; }
+    if (opcoes.body instanceof FormData) enviadas.push(opcoes.body.getAll('image[]').length);
+    return { ok: true, json: async () => ({ data: [{ b64_json: Buffer.from('png').toString('base64') }], usage: { output_tokens: 10 } }) };
+  };
+  const sharp = () => {
+    const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, toBuffer: async () => Buffer.from('jpg') };
+    return cadeia;
+  };
+  const ia = new BannerComIa({ apiKey: 'k', firestore: banco, bucket, fetcher, sharp, serverTimestamp: () => AGORA });
+  await ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'Natal', logo: 'sem' });
+  assert.deepEqual(baixados, []);
+  await ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'Natal', logo: 'cantoDireito', referenciaBase64: Buffer.from('ref').toString('base64') });
+  assert.deepEqual(baixados, ['https://x/logo.png']);
+  assert.deepEqual(enviadas.slice(-3), [2, 2, 2]);
+  await ia.gerar('l1', { modo: 'melhorar', tipo: 'principal', qualidade: 'low', imagemUrl: 'https://x/banner.jpg' });
+  assert.equal(baixados.at(-1), 'https://x/banner.jpg');
+  await assert.rejects(ia.gerar('l1', { modo: 'melhorar', qualidade: 'low' }), (falha) => falha.code === 'banner_ia_sem_imagem');
+  await assert.rejects(ia.gerar('l1', { modo: 'criar', qualidade: 'low', produtoId: 'p1', logo: 'grandeCentro' }), (falha) => falha.code === 'banner_ia_logo_produto');
+  await assert.rejects(ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'x', logo: 'meio' }), (falha) => falha.code === 'banner_ia_logo');
+  await assert.rejects(ia.gerar('l1', { modo: 'criar', tipo: 'popup', qualidade: 'low', tema: 'x', logo: 'grandeEsquerda' }), (falha) => falha.code === 'banner_ia_logo');
+});
+
+test('banner com IA: com a logo para fundo escuro, as duas versoes vao para a IA', async () => {
+  const comEscura = pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal', comLogo: true, comLogoEscura: true, comReferencia: true });
+  assert.match(comEscura, /nesta ordem: a logo da loja, a logo da loja para fundo escuro, uma referência de estilo/);
+  assert.match(comEscura, /use a versão para fundo escuro se o fundo atrás da logo for escuro/);
+  assert.doesNotMatch(pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal', comLogo: true }), /fundo escuro/);
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1', chatProfileImageUrl: 'https://x/logo.png', logoFundoEscuroUrl: 'https://x/escura.png' } });
+  const baixados = [];
+  const enviadas = [];
+  const fetcher = async (url, opcoes) => {
+    if (!opcoes) { baixados.push(url); return { ok: true, arrayBuffer: async () => new TextEncoder().encode('img').buffer }; }
+    if (opcoes.body instanceof FormData) enviadas.push(opcoes.body.getAll('image[]').length);
+    return { ok: true, json: async () => ({ data: [{ b64_json: Buffer.from('png').toString('base64') }], usage: { output_tokens: 10 } }) };
+  };
+  const sharp = () => { const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, toBuffer: async () => Buffer.from('jpg') }; return cadeia; };
+  const ia = new BannerComIa({ apiKey: 'k', firestore: banco, bucket: { name: 'b', file: () => ({ save: async () => {} }) }, fetcher, sharp, serverTimestamp: () => AGORA });
+  await ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'Natal' });
+  assert.deepEqual(baixados, ['https://x/logo.png', 'https://x/escura.png']);
+  assert.deepEqual(enviadas, [2, 2, 2]);
+  // "Sem logo": nenhuma das duas vai.
+  baixados.length = 0;
+  await ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'Natal', logo: 'sem' });
+  assert.deepEqual(baixados, []);
+});
+
+test('logo para fundo escuro: tipo de imagem proprio, no campo logoFundoEscuroUrl, sem mexer na logo de hoje', async () => {
+  const { TIPOS_DE_IMAGEM, ImagensDaLoja } = await import('../src/application/cadastro/ImagensDaLoja.js');
+  assert.deepEqual(TIPOS_DE_IMAGEM.logoEscura, { campo: 'logoFundoEscuroUrl', largura: 512, altura: 512 });
+  assert.equal(TIPOS_DE_IMAGEM.logo.campo, 'chatProfileImageUrl');
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1', chatProfileImageUrl: 'https://x/logo.png' } });
+  const imagens = new ImagensDaLoja({ firestore: banco, bucket: { name: 'b', file: () => ({ save: async () => {} }) }, converter: async () => Buffer.from('webp'), agora: () => 1 });
+  const { campo } = await imagens.trocar('l1', 'logoEscura', Buffer.from('png'));
+  assert.equal(campo, 'logoFundoEscuroUrl');
+  const loja = banco.dados('estabelecimentos/l1');
+  assert.match(loja.logoFundoEscuroUrl, /logoEscura_1\.webp/);
+  assert.equal(loja.chatProfileImageUrl, 'https://x/logo.png');
 });

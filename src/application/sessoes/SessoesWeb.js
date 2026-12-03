@@ -225,6 +225,17 @@ export class SessoesWeb {
     return { establishmentId: loja, encerradas };
   }
 
+  // Thay, 03/12: o computador de uma acao (cupom criado). Nunca recusa: sem sessao valida, null.
+  async computador({ lojaId, sessaoId }) {
+    try {
+      if (!lojaId || !idValido(sessaoId)) return null;
+      const sessao = await this.repositorio.ler({ lojaId, sessaoId });
+      return sessao ? { sessaoId, nome: sessao.nome || nomeAutomatico(sessao) } : null;
+    } catch {
+      return null;
+    }
+  }
+
   async encerrar({ lojaId, sessaoId, adminUid }) {
     const loja = await this.assertLoja(lojaId);
     const sessao = idValido(sessaoId) ? await this.repositorio.ler({ lojaId: loja, sessaoId }) : null;

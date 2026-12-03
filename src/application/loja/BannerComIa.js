@@ -7,7 +7,8 @@ import { gravarNoStorage } from './arquivosDaAparencia.js';
 // - ajustar: refaz o banner enviado na medida do tipo, com os mesmos textos e imagens;
 // - completar: a arte enviada fica intacta, colada por cima; a IA so completa o fundo em cima e embaixo;
 // - criar: do zero, com 1 produto do catalogo (nome, foto e preco do cadastro) ou com um tema em texto,
-//   sempre com a logo do Perfil da loja.
+//   com a logo do Perfil da loja no lugar escolhido (ou sem logo) e, se enviada, uma imagem de referencia;
+// - melhorar: um banner ja adicionado, na mesma medida, seguindo o pedido do lojista.
 // Cada geracao sai com 3 opcoes e custa R$ 1, 2 ou 3 (Rapida, Media, Alta) ao lojista, lancado no uso do
 // mes da loja. As 3 ficam na Galeria da loja. O custo real em dolar fica so no lancamento (o Admin ve).
 export const MODELO_DO_BANNER = 'gpt-image-2.5-flare';
@@ -18,7 +19,7 @@ export const MEDIDAS_DO_BANNER = Object.freeze({
   popup: Object.freeze({ largura: 800, altura: 1000, pedido: '1024x1536' }),
 });
 const OPCOES = 3;
-const ROTULO_DA_QUALIDADE = Object.freeze({ low: 'Rápida', medium: 'Média', high: 'Alta' });
+const ROTULO_DA_QUALIDADE = Object.freeze({ low: 'Simples', medium: 'Normal', high: 'Aperfeiçoado' });
 
 function recusa(mensagem, code, statusCode = 400) {
   return new AppError(mensagem, { statusCode, code });
@@ -38,25 +39,93 @@ export function precoDoProdutoNoApp(produto, agora = Date.now()) {
   return vale ? promocional : atual;
 }
 
-export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema = '', comLogo = false }) {
+// Cada uma das 3 opcoes sai de um pedido com uma direcao propria (revisao de 03/12: com o mesmo pedido
+// e n = 3, a IA devolvia tres copias do mesmo layout).
+export const DIRECOES_DO_BANNER = Object.freeze({
+  ajustar: Object.freeze([
+    'Layout desta opção: textos à esquerda e imagens à direita.',
+    'Layout desta opção: imagens à esquerda e textos à direita.',
+    'Layout desta opção: composição centralizada, com o texto principal no meio.',
+  ]),
+  completar: Object.freeze([
+    'Fundo desta opção: continue o fundo da arte, com as mesmas cores e texturas.',
+    'Fundo desta opção: cor lisa, a cor dominante da arte.',
+    'Fundo desta opção: degradê suave a partir das cores da arte.',
+  ]),
+  melhorar: Object.freeze([
+    'Nesta opção: mantenha o layout e melhore o acabamento, a nitidez e o contraste.',
+    'Nesta opção: deixe o visual mais chamativo, com cores mais fortes.',
+    'Nesta opção: reorganize o layout para destacar a oferta principal.',
+  ]),
+  criar: Object.freeze([
+    'Estilo desta opção: fundo de cor forte e lisa, com o destaque bem grande.',
+    'Estilo desta opção: fundo com ambiente de supermercado desfocado.',
+    'Estilo desta opção: estilo encarte, com selo de preço ou chamada em destaque.',
+  ]),
+});
+const POSICOES_DO_PRODUTO = Object.freeze({ esquerda: 'à esquerda', centro: 'no centro', direita: 'à direita' });
+
+// Lugar da logo no "Criar" (mockup aprovado em 03/12): grande (80% da altura do banner) a esquerda, no
+// centro ou a direita; pequena (50% da altura) num canto de cima; ou sem logo. A IA pode redesenhar a logo.
+export const LOGOS_DO_BANNER = Object.freeze(['grandeEsquerda', 'grandeCentro', 'grandeDireita', 'cantoEsquerdo', 'cantoDireito', 'sem']);
+const TEXTO_DA_LOGO = Object.freeze({
+  grandeEsquerda: 'Coloque a logo da loja grande, com 80% da altura do banner, à esquerda, com a mesma margem do resto do conteúdo.',
+  grandeCentro: 'Coloque a logo da loja grande, com 80% da altura do banner, no centro do banner, centralizada na horizontal e na vertical.',
+  grandeDireita: 'Coloque a logo da loja grande, com 80% da altura do banner, à direita, com a mesma margem do resto do conteúdo.',
+  cantoEsquerdo: 'Coloque a logo da loja no canto superior esquerdo, com metade da altura do banner.',
+  cantoDireito: 'Coloque a logo da loja no canto superior direito, com metade da altura do banner.',
+});
+
+// Produto e logo num layout so (o mesmo da previa do Gerenciador Web): a logo grande de um lado leva o
+// produto para o outro; a logo grande no centro nao cabe com produto; a logo no canto do mesmo lado do
+// produto fica ao lado dele.
+export function layoutComLogo({ logo = 'cantoDireito', posicao = 'centro', comProduto = false }) {
+  if (!comProduto) return { posicao, ladoALado: false };
+  if (logo === 'grandeCentro') throw recusa('Com produto, a logo grande no centro não cabe. Escolha outro lugar para a logo.', 'banner_ia_logo_produto');
+  if (logo === 'grandeEsquerda') return { posicao: 'direita', ladoALado: false };
+  if (logo === 'grandeDireita') return { posicao: 'esquerda', ladoALado: false };
+  const ladoALado = (logo === 'cantoEsquerdo' && posicao === 'esquerda') || (logo === 'cantoDireito' && posicao === 'direita');
+  return { posicao, ladoALado };
+}
+
+export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema = '', comLogo = false, posicao = 'centro', direcao = '', logo = 'cantoDireito', comReferencia = false, comLogoEscura = false }) {
+  // O Principal sai da IA em 1536 x 1024 e e cortado em 1080 x 500 (sobe e desce): o conteudo fica na
+  // faixa central, e o fundo continua ate as bordas, sem branco (antes ficavam faixas brancas no banner).
   const formato = tipo === 'popup'
     ? 'Formato vertical de popup (proporção 4:5), com todo o conteúdo dentro do quadro.'
-    : 'Formato horizontal largo (proporção 1080 x 500). Deixe todo o conteúdo numa faixa central horizontal, com fundo livre em cima e embaixo, porque o topo e a base serão cortados.';
+    : 'Formato horizontal largo (proporção 1080 x 500). Textos, produtos e logos numa faixa central horizontal, porque o topo e a base serão cortados. O fundo da arte continua até todas as bordas da imagem: nada de margens, faixas ou áreas brancas ou vazias.';
   const partes = [];
   if (modo === 'ajustar') {
     partes.push('Refaça este banner de supermercado na nova medida.', formato,
-      'Mantenha exatamente os mesmos textos, preços, produtos, marcas, logos e cores. Só reorganize o layout. Não invente nem altere nenhum texto ou número.');
+      'Mantenha exatamente os mesmos textos, preços, produtos, marcas, logos e cores. Monte o layout de novo para a nova medida. Não invente nem altere nenhum texto ou número.');
+  } else if (modo === 'melhorar') {
+    partes.push('Melhore este banner de supermercado, na mesma medida.', formato,
+      'Mantenha os mesmos textos, preços, produtos, marcas e logos, a não ser que o pedido do lojista diga outra coisa. Não invente nenhum texto ou número.');
   } else if (modo === 'completar') {
     partes.push('Este banner de supermercado é mais baixo que a medida.', formato,
       'Complete apenas o fundo acima e abaixo, continuando as cores e o estilo da arte. Não acrescente textos, preços nem produtos.');
   } else {
     partes.push('Crie um banner de supermercado para aplicativo.', formato,
       'Visual limpo, chamativo e profissional, no estilo de encarte de supermercado brasileiro.');
-    if (produto) partes.push(`Destaque o produto "${produto.nome}" usando a foto enviada, com o preço exatamente assim: "${reais(produto.preco)}". Não escreva outro preço nem outro nome de produto.`);
+    // Ordem das imagens enviadas (entradas): logo, foto do produto, referencia.
+    const ordem = [comLogo && 'a logo da loja', comLogo && comLogoEscura && 'a logo da loja para fundo escuro', produto && 'a foto do produto', comReferencia && 'uma referência de estilo'].filter(Boolean);
+    if (ordem.length > 1) partes.push(`Imagens enviadas, nesta ordem: ${ordem.join(', ')}.`);
+    const layout = tipo === 'popup' ? { posicao, ladoALado: false } : layoutComLogo({ logo: comLogo ? logo : 'sem', posicao, comProduto: Boolean(produto) });
+    if (produto) {
+      partes.push(`Destaque o produto "${produto.nome}" usando a foto enviada, com o preço exatamente assim: "${reais(produto.preco)}". Não escreva outro preço nem outro nome de produto.`);
+      partes.push(`Coloque o produto ${POSICOES_DO_PRODUTO[layout.posicao] || POSICOES_DO_PRODUTO.centro} do banner${layout.ladoALado ? ', ao lado da logo, sem sobrepor' : ''}.`);
+    }
     if (tema) partes.push(`Tema da campanha: ${tema}.`);
-    if (comLogo) partes.push('Use a logo da loja enviada, sem alterar o desenho dela, num canto do banner.');
+    // O mockup das medidas da logo e do Principal; no popup (vertical) a logo fica so num canto, sem medida.
+    if (comLogo && tipo === 'popup') partes.push(`Use a logo da loja no canto superior ${logo === 'cantoEsquerdo' ? 'esquerdo' : 'direito'} do banner.`);
+    else if (comLogo && TEXTO_DA_LOGO[logo]) partes.push(TEXTO_DA_LOGO[logo]);
+    // Thay, 03/12: com a versao para fundo escuro, a IA escolhe pela cor do fundo atras da logo.
+    if (comLogo && comLogoEscura) partes.push('A logo tem duas versões: use a versão para fundo escuro se o fundo atrás da logo for escuro, e a outra se for claro.');
+    if (!comLogo) partes.push('Não coloque logo.');
+    if (comReferencia) partes.push('A referência enviada serve só de inspiração: use as cores, a composição e o clima dela. Não copie textos, logos, marcas nem produtos da referência.');
     partes.push('Textos em português do Brasil, sem erros de ortografia.');
   }
+  if (direcao) partes.push(direcao);
   const extra = String(detalhes || '').trim();
   if (extra) partes.push(`Pedido do lojista: ${extra}`);
   return partes.join(' ');
@@ -93,18 +162,27 @@ export class BannerComIa {
   }
 
   // Imagens de entrada: a arte enviada (ajustar, completar) ou a logo e a foto do produto (criar).
-  async entradas({ modo, lojaId, imagemBase64, produtoId }) {
+  async entradas({ modo, lojaId, imagemBase64, produtoId, logo = 'cantoDireito', referenciaBase64 = null, imagemUrl = null }) {
+    if (modo === 'melhorar') {
+      const original = imagemUrl ? await this.baixar(imagemUrl).catch(() => null) : null;
+      if (!original?.length) throw recusa('Não deu para ler a imagem do banner.', 'banner_ia_sem_imagem');
+      return { original, imagens: [await this.paraPng(original)], produto: null, comLogo: false, comReferencia: false };
+    }
     if (modo === 'ajustar' || modo === 'completar') {
       if (!imagemBase64) throw recusa('Envie a imagem do banner.', 'banner_ia_sem_imagem');
       const original = Buffer.from(String(imagemBase64), 'base64');
       if (!original.length) throw recusa('Envie a imagem do banner.', 'banner_ia_sem_imagem');
-      return { original, imagens: [await this.paraPng(original)], produto: null, comLogo: false };
+      return { original, imagens: [await this.paraPng(original)], produto: null, comLogo: false, comReferencia: false };
     }
     const loja = (await this.loja(lojaId).get()).data() || {};
     const imagens = [];
-    const logoUrl = loja.chatProfileImageUrl || loja.chatProfileImage || null;
-    const logo = logoUrl ? await this.baixar(logoUrl).catch(() => null) : null;
-    if (logo) imagens.push(await this.paraPng(logo, 512));
+    // "Sem logo": a logo nem vai para a IA.
+    const logoUrl = logo === 'sem' ? null : (loja.chatProfileImageUrl || loja.chatProfileImage || null);
+    const imagemDaLogo = logoUrl ? await this.baixar(logoUrl).catch(() => null) : null;
+    if (imagemDaLogo) imagens.push(await this.paraPng(imagemDaLogo, 512));
+    const escuraUrl = imagemDaLogo ? (loja.logoFundoEscuroUrl || null) : null;
+    const imagemDaLogoEscura = escuraUrl ? await this.baixar(escuraUrl).catch(() => null) : null;
+    if (imagemDaLogoEscura) imagens.push(await this.paraPng(imagemDaLogoEscura, 512));
     let produto = null;
     if (produtoId) {
       const documento = await this.loja(lojaId).collection('Products').doc(String(produtoId)).get();
@@ -115,11 +193,24 @@ export class BannerComIa {
       if (foto) imagens.push(await this.paraPng(foto));
       produto = { id: documento.id, nome: data.name || '', preco: precoDoProdutoNoApp(data) };
     }
-    return { original: null, imagens, produto, comLogo: Boolean(logo) };
+    let comReferencia = false;
+    if (referenciaBase64) {
+      const referencia = Buffer.from(String(referenciaBase64), 'base64');
+      if (referencia.length) { imagens.push(await this.paraPng(referencia)); comReferencia = true; }
+    }
+    return { original: null, imagens, produto, comLogo: Boolean(imagemDaLogo), comLogoEscura: Boolean(imagemDaLogoEscura), comReferencia };
   }
 
-  async chamar({ pedido, qualidade, tamanho, imagens }) {
-    const comum = { model: MODELO_DO_BANNER, prompt: pedido, size: tamanho, quality: qualidade, output_format: 'png', n: OPCOES };
+  // Uma chamada por opcao (n = 1), cada uma com o pedido da sua direcao, em paralelo. O uso soma as tres.
+  async chamarAsOpcoes({ pedidos, qualidade, tamanho, imagens }) {
+    const respostas = await Promise.all(pedidos.map((pedido) => this.chamar({ pedido, qualidade, tamanho, imagens, n: 1 })));
+    const soma = (campo) => respostas.reduce((total, r) => total + (Number(r.uso?.[campo]) || 0), 0);
+    const uso = respostas.some((r) => r.uso) ? { input_tokens: soma('input_tokens'), output_tokens: soma('output_tokens'), total_tokens: soma('total_tokens') } : null;
+    return { imagens: respostas.flatMap((r) => r.imagens.slice(0, 1)), uso };
+  }
+
+  async chamar({ pedido, qualidade, tamanho, imagens, n = OPCOES }) {
+    const comum = { model: MODELO_DO_BANNER, prompt: pedido, size: tamanho, quality: qualidade, output_format: 'png', n };
     let resposta;
     if (imagens.length) {
       const corpo = new FormData();
@@ -154,15 +245,20 @@ export class BannerComIa {
     return saida.jpeg({ quality: 88 }).toBuffer();
   }
 
-  async gerar(lojaId, { modo, tipo = 'principal', qualidade = 'medium', detalhes = '', imagemBase64 = null, produtoId = null, tema = '' }, ator = {}) {
+  async gerar(lojaId, { modo, tipo = 'principal', qualidade = 'medium', detalhes = '', imagemBase64 = null, produtoId = null, tema = '', posicao = 'centro', logo = 'cantoDireito', referenciaBase64 = null, imagemUrl = null }, ator = {}) {
     if (!this.apiKey) throw recusa('A IA não está configurada no Core.', 'banner_ia_sem_chave', 503);
-    if (!['ajustar', 'completar', 'criar'].includes(modo)) throw recusa('Modo inválido.', 'banner_ia_modo');
+    if (!['ajustar', 'completar', 'criar', 'melhorar'].includes(modo)) throw recusa('Modo inválido.', 'banner_ia_modo');
+    if (!LOGOS_DO_BANNER.includes(logo)) throw recusa('Lugar da logo inválido.', 'banner_ia_logo');
+    // Antes de baixar ou cobrar: com produto, a logo grande no centro nao cabe.
+    if (modo === 'criar') layoutComLogo({ logo, posicao, comProduto: Boolean(produtoId) });
+    if (modo === 'criar' && tipo === 'popup' && logo.startsWith('grande')) throw recusa('No popup, a logo fica num canto.', 'banner_ia_logo');
     if (!MEDIDAS_DO_BANNER[tipo]) throw recusa('Tipo inválido.', 'banner_ia_tipo');
     if (!QUALIDADES_DO_BANNER.includes(qualidade)) throw recusa('Qualidade inválida.', 'banner_ia_qualidade');
-    if (modo === 'criar' && !produtoId && !String(tema || '').trim()) throw recusa('Escolha um produto ou escreva o tema.', 'banner_ia_sem_base');
-    const entrada = await this.entradas({ modo, lojaId, imagemBase64, produtoId });
-    const pedido = pedidoDoBanner({ modo, tipo, detalhes, produto: entrada.produto, tema, comLogo: entrada.comLogo });
-    const { imagens, uso } = await this.chamar({ pedido, qualidade, tamanho: MEDIDAS_DO_BANNER[tipo].pedido, imagens: entrada.imagens });
+    // Tela nova (03/12): no tema, a epoca escolhida vem em `tema` e a descricao em `detalhes`; basta uma.
+    if (modo === 'criar' && !produtoId && !String(tema || '').trim() && !String(detalhes || '').trim()) throw recusa('Escolha um produto ou descreva o banner.', 'banner_ia_sem_base');
+    const entrada = await this.entradas({ modo, lojaId, imagemBase64, produtoId, logo, referenciaBase64, imagemUrl });
+    const pedidos = DIRECOES_DO_BANNER[modo].map((direcao) => pedidoDoBanner({ modo, tipo, detalhes, produto: entrada.produto, tema, comLogo: entrada.comLogo, posicao, direcao, logo, comReferencia: entrada.comReferencia, comLogoEscura: Boolean(entrada.comLogoEscura) }));
+    const { imagens, uso } = await this.chamarAsOpcoes({ pedidos, qualidade, tamanho: MEDIDAS_DO_BANNER[tipo].pedido, imagens: entrada.imagens });
     const quando = this.serverTimestamp();
     const galeria = this.loja(lojaId).collection('GaleriaDeBanners');
     const opcoes = [];

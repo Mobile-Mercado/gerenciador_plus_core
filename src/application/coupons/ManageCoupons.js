@@ -1,5 +1,6 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { AppError } from '../../domain/errors/AppError.js';
+import { logger } from '../../infra/logger/logger.js';
 
 export const TIPO_TODOS = 'todos';
 export const TIPO_CLIENTE = 'cliente';
@@ -88,7 +89,7 @@ export class ManageCoupons {
   async createCoupon({
     actorUid, establishmentId, code, description, termsText, scopeName, firstPurchaseOnly, rules, discount,
     startAt, endAt, perCustomerLimit, totalUsageLimit, stackable, targetClientId = null, campaignId = null,
-    tipo = null, objetivo, actorNome = null,
+    tipo = null, objetivo, actorNome = null, origem = null,
   }) {
     const account = await this.requireEstablishment(actorUid, establishmentId);
     const tipoDoCupom = tipo || (targetClientId ? TIPO_CLIENTE : TIPO_TODOS);
@@ -143,9 +144,25 @@ export class ManageCoupons {
       objetivo: String(objetivo || '').trim() || null,
       criadoPorUid: actorUid || null,
       criadoPorNome: String(actorNome || '').trim() || null,
+      // Thay, 03/12: o computador (nome em "Acessos conectados"), a sessao, o IP e o navegador.
+      criadoPorComputador: origem?.computador || null,
+      criadoPorSessao: origem?.sessaoId || null,
+      criadoPorIp: origem?.ip || null,
+      criadoPorNavegador: origem?.navegador || null,
       criadoEm: coupon.createdAt,
     };
     const criado = await this.couponRepository.create(coupon, bastidores);
+    logger.info('cupom_criado', {
+      cupomId: criado?.id || null,
+      codigo: normalizedCode,
+      establishmentId: account.establishmentId,
+      uid: bastidores.criadoPorUid,
+      nome: bastidores.criadoPorNome,
+      computador: bastidores.criadoPorComputador,
+      sessaoId: bastidores.criadoPorSessao,
+      ip: bastidores.criadoPorIp,
+      navegador: bastidores.criadoPorNavegador,
+    });
     return cupomComBastidores(criado, bastidores);
   }
 

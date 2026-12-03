@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
+import { AppError } from '../../domain/errors/AppError.js';
 import { corpoDeImagem } from '../middlewares/corpoDeImagem.js';
 import { alterarBannerSchema } from './aparenciaSchema.js';
 
@@ -30,13 +31,18 @@ const alterarNaLojaSchema = alterarBannerSchema.extend({ levaPara: levaParaSchem
 
 // Banners com IA e Galeria (mockup aprovado em 03/12).
 const gerarComIaSchema = z.object({
-  modo: z.enum(['ajustar', 'completar', 'criar']),
+  modo: z.enum(['ajustar', 'completar', 'criar', 'melhorar']),
   tipo: z.enum(['principal', 'popup']).default('principal'),
   qualidade: z.enum(['low', 'medium', 'high']).default('medium'),
   detalhes: z.string().max(400).optional().default(''),
   imagemBase64: z.string().max(4_000_000).optional(),
   produtoId: z.string().min(1).max(120).regex(/^[^/]+$/).optional(),
   tema: z.string().max(400).optional().default(''),
+  posicao: z.enum(['esquerda', 'centro', 'direita']).optional().default('centro'),
+  // Mockup de 03/12: lugar da logo, referencia de estilo e "melhorar" um banner ja adicionado (pelo id).
+  logo: z.enum(['grandeEsquerda', 'grandeCentro', 'grandeDireita', 'cantoEsquerdo', 'cantoDireito', 'sem']).optional().default('cantoDireito'),
+  referenciaBase64: z.string().max(4_000_000).optional(),
+  bannerId: z.string().min(1).max(120).regex(/^[^/]+$/).optional(),
 }).strict();
 const usarDaGaleriaSchema = z.object({ tipo: z.enum(['principal', 'popup']), inicio: z.string().min(1).max(40), fim: z.string().min(1).max(40) }).strict();
 const atorDaLoja = (request) => ({ uid: request.auth?.uid || null, email: request.auth?.email || null, nome: request.auth?.name || null });
@@ -49,9 +55,17 @@ export function createBannersDaLojaRoutes({ bannersDaLoja, bannersPorTipo = null
     const exigirRecurso = async (lojaId) => { if (recursosDaLoja) await recursosDaLoja.exigir(lojaId, 'bannersComIa'); };
 
     router.post('/ia/gerar', requirePermission('settings.edit'), asyncHandler(async (request, response) => {
-      const pedido = gerarComIaSchema.parse(request.body || {});
+      const { bannerId, ...pedido } = gerarComIaSchema.parse(request.body || {});
       const { establishmentId } = await accountForRequest(request);
       await exigirRecurso(establishmentId);
+      // "Melhorar": a imagem e o tipo vem do proprio banner da loja (nunca de uma URL enviada).
+      if (pedido.modo === 'melhorar') {
+        if (!bannerId || !bannersPorTipo) throw new AppError('Escolha o banner.', { statusCode: 400, code: 'banner_ia_sem_banner' });
+        const banner = await bannersPorTipo.ler(establishmentId, bannerId);
+        if (!['principal', 'popup'].includes(banner.tipo)) throw new AppError('Este tipo de banner não tem ajuste com IA.', { statusCode: 400, code: 'banner_ia_tipo' });
+        pedido.imagemUrl = banner.imagemUrl;
+        pedido.tipo = banner.tipo;
+      }
       response.json({ data: await bannerComIa.gerar(establishmentId, pedido, atorDaLoja(request)) });
     }));
 

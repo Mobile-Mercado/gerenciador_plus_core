@@ -228,7 +228,7 @@ export function createApp({
     '/api/coupons',
     createFirebaseAuthMiddleware({ required: true }),
     sessaoWeb,
-    createCouponRoutes({ manageCoupons, requirePermission, accountForRequest, recursosDaLoja }),
+    createCouponRoutes({ manageCoupons, requirePermission, accountForRequest, recursosDaLoja, sessoesWeb }),
   );
   // Historico do produto da propria loja, lido do Log das acoes da equipe (cola 65, item 3.5).
   if (historicoDoProduto) {
