@@ -39,7 +39,7 @@ test('app do cliente: padroes do contrato (so Resumo do mes ligado; Home 2, 2, 2
   assert.deepEqual(await app.ler('loja-1'), {
     lojaId: 'loja-1',
     featureFlags: { retirada: false, substituicao: false, resumoDoMes: true, cuponsFiscais: true },
-    aparenciaHome: { topo: 2, meio: 3, fim: 2, rodape: 2, preposicaoBusca: 'no' },
+    aparenciaHome: { topo: 2, meio: 3, fim: 2, rodape: 2, preposicaoBusca: 'no', todasCategorias: 'janela' },
     // Cola B56-08: modelo e ajustes finais de cada bloco, como gravados; sem gravacao, null.
     ajustesDaHome: { topoModelo: null, topoAjustes: null, meioModelo: null, meioAjustes: null, fimModelo: null, fimAjustes: null },
   });
@@ -53,7 +53,7 @@ test('app do cliente: cada chave gravada sozinha; promotions, banners e allBanne
   // Cola B56-08: trocar o Fim grava tambem o modelo (nenhum) e os ajustes finais do Fim 4 (tabela B1).
   const fim4 = { larguraCards: 136, espacoCards: 8, tamanhoTitulo: 21 };
   assert.deepEqual(loja.aparenciaHome, { fim: 4, fimModelo: null, fimAjustes: fim4, rodape: 1, preposicaoBusca: 'na' });
-  assert.deepEqual(resultado.app.aparenciaHome, { topo: 2, meio: 2, fim: 4, rodape: 1, preposicaoBusca: 'na' });
+  assert.deepEqual(resultado.app.aparenciaHome, { topo: 2, meio: 2, fim: 4, rodape: 1, preposicaoBusca: 'na', todasCategorias: 'janela' });
   assert.deepEqual(resultado.antes, {
     'featureFlags.retirada': false, 'featureFlags.resumoDoMes': true, 'aparenciaHome.fim': 2, 'aparenciaHome.fimModelo': null, 'aparenciaHome.fimAjustes': null,
     'aparenciaHome.rodape': 2, 'aparenciaHome.preposicaoBusca': 'no',
@@ -219,9 +219,39 @@ test('rota do Admin /app-do-cliente: so booleanos nos interruptores e os blocos 
     assert.equal((await chamar('PATCH', caminho, null, { aparenciaHome: { preposicaoBusca: 'pelo' } })).status, 400);
     const ok = await chamar('PATCH', caminho, null, { featureFlags: { substituicao: true }, aparenciaHome: { topo: 3, fim: 4 } });
     assert.equal(ok.status, 200);
-    assert.deepEqual((await ok.json()).data.aparenciaHome, { topo: 3, meio: 2, fim: 4, rodape: 2, preposicaoBusca: 'no' });
+    assert.deepEqual((await ok.json()).data.aparenciaHome, { topo: 3, meio: 2, fim: 4, rodape: 2, preposicaoBusca: 'no', todasCategorias: 'janela' });
     assert.equal(banco.dados(LOJA).featureFlags.substituicao, true);
     assert.equal((await (await chamar('GET', caminho)).json()).data.featureFlags.substituicao, true);
+  });
+});
+
+// Cola do Thay B57-61: estilo da tela "Todas as categorias" (janela, vidro, clara, degrade).
+test('todas as categorias: sem gravacao e valor desconhecido valem janela; salvar grava so aparenciaHome.todasCategorias', async () => {
+  const { aparenciaDaHome } = await import('../src/domain/loja/appDoCliente.js');
+  assert.equal(aparenciaDaHome({}).todasCategorias, 'janela');
+  assert.equal(aparenciaDaHome(undefined).todasCategorias, 'janela');
+  assert.equal(aparenciaDaHome({ todasCategorias: 'azul' }).todasCategorias, 'janela');
+  assert.equal(aparenciaDaHome({ todasCategorias: 'degrade' }).todasCategorias, 'degrade');
+
+  const { banco, app } = montar({ aparenciaHome: { topo: 3, preposicaoBusca: 'na' } });
+  const resultado = await app.salvar('loja-1', { aparenciaHome: { todasCategorias: 'vidro' } });
+  assert.deepEqual(resultado.campos, ['aparenciaHome.todasCategorias']);
+  assert.deepEqual(resultado.antes, { 'aparenciaHome.todasCategorias': 'janela' });
+  assert.deepEqual(banco.dados(LOJA).aparenciaHome, { topo: 3, preposicaoBusca: 'na', todasCategorias: 'vidro' }, 'o resto da aparencia fica');
+  assert.equal((await app.ler('loja-1')).aparenciaHome.todasCategorias, 'vidro');
+});
+
+test('rota do Admin /app-do-cliente: todasCategorias aceita os 4 estilos e recusa outro texto e numero', async () => {
+  await comRotas(async ({ chamar, banco }) => {
+    const caminho = '/api/admin/estabelecimentos/loja-1/app-do-cliente';
+    assert.equal((await chamar('PATCH', caminho, null, { aparenciaHome: { todasCategorias: 'azul' } })).status, 400);
+    assert.equal((await chamar('PATCH', caminho, null, { aparenciaHome: { todasCategorias: 2 } })).status, 400);
+    for (const estilo of ['janela', 'vidro', 'clara', 'degrade']) {
+      const ok = await chamar('PATCH', caminho, null, { aparenciaHome: { todasCategorias: estilo } });
+      assert.equal(ok.status, 200, estilo);
+      assert.equal((await ok.json()).data.aparenciaHome.todasCategorias, estilo);
+      assert.equal(banco.dados(LOJA).aparenciaHome.todasCategorias, estilo);
+    }
   });
 });
 
