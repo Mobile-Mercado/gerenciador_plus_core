@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
+import { ipDoCliente } from '../ipDoCliente.js';
 
 const ruleSchema = z.union([
   z.object({ type: z.literal('product'), productIds: z.array(z.string()).min(1) }),
@@ -115,8 +116,18 @@ const updateCouponSchema = z.preprocess(descontoZeroDoFreteGratis, z.object({
 
 // A loja vem da conta da requisicao (accountForRequest): dono, funcionario com adminOf e Admin da
 // plataforma na loja escolhida (C5.2, 13/10/2026).
-export function createCouponRoutes({ manageCoupons, requirePermission, accountForRequest, recursosDaLoja = null }) {
+export function createCouponRoutes({ manageCoupons, requirePermission, accountForRequest, recursosDaLoja = null, sessoesWeb = null }) {
   const router = Router();
+  const origemDaRequisicao = async (request, lojaId) => {
+    const sessaoId = String(request.headers['x-sessao'] || '').trim() || null;
+    const computador = sessoesWeb && sessaoId ? await sessoesWeb.computador({ lojaId, sessaoId }) : null;
+    return {
+      sessaoId,
+      computador: computador?.nome || null,
+      ip: ipDoCliente(request),
+      navegador: String(request.headers['user-agent'] || '').slice(0, 300) || null,
+    };
+  };
   // Recursos contratados (Thay, 03/12): criar cupom so com o recurso Cupons ligado.
   const exigirCupons = async (request) => { if (recursosDaLoja) await recursosDaLoja.exigir((await accountForRequest(request)).establishmentId, 'cupons'); };
   const lojaDaRequisicao = async (request) => (await accountForRequest(request)).establishmentId;
@@ -180,6 +191,8 @@ export function createCouponRoutes({ manageCoupons, requirePermission, accountFo
         actorUid: request.auth.uid,
         actorNome: conta.nome || request.auth?.name || null,
         establishmentId: conta.establishmentId,
+        // Thay, 03/12: o computador, o IP e o navegador de quem criou ficam gravados com o cupom.
+        origem: await origemDaRequisicao(request, conta.establishmentId),
       });
       response.status(201).json({ data: result });
     }),

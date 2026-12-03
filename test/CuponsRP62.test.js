@@ -24,7 +24,7 @@ const cupomValido = {
   endAt: '2026-11-30T23:59:59.000Z',
 };
 
-async function subirRota({ banco = new FirestoreEmMemoria({ [`estabelecimentos/${LOJA}`]: { name: 'Loja 1' } }), auth = { uid: 'uid-dono' }, conta = {}, chaves = null } = {}) {
+async function subirRota({ banco = new FirestoreEmMemoria({ [`estabelecimentos/${LOJA}`]: { name: 'Loja 1' } }), auth = { uid: 'uid-dono' }, conta = {}, chaves = null, sessoesWeb = null, cabecalhos = {} } = {}) {
   const manageCoupons = new ManageCoupons({
     couponRepository: new FirestoreCouponRepository({ firestore: banco }),
     accessRepository: { findAccountByUid: async () => null },
@@ -40,6 +40,7 @@ async function subirRota({ banco = new FirestoreEmMemoria({ [`estabelecimentos/$
       !chaves || chaves.includes(chave) ? undefined : new AppError('sem', { statusCode: 403, code: 'permission_denied' }),
     ),
     accountForRequest: async () => ({ establishmentId: LOJA, hasEstablishment: true, ...conta }),
+    sessoesWeb,
   }));
   app.use(errorHandler);
   const servidor = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
@@ -47,7 +48,7 @@ async function subirRota({ banco = new FirestoreEmMemoria({ [`estabelecimentos/$
   const chamar = async (caminho, { method = 'GET', body } = {}) => {
     const resposta = await fetch(`${base}${caminho}`, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...cabecalhos },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: resposta.status, corpo: await resposta.json() };
@@ -429,4 +430,29 @@ test('D.4: a conta da requisicao traz o nome do dono (Users) e do funcionario (A
   assert.equal(await nomeDe('dono'), 'Dono da Loja');
   assert.equal(await nomeDe('func'), 'Ana Souza');
   assert.equal(await nomeDe('semNome'), null);
+});
+
+// Thay, 03/12: o cupom criado guarda o computador (nome em "Acessos conectados"), a sessao, o IP e o
+// navegador de quem criou, so nos bastidores.
+test('cupom criado guarda computador, sessao, IP e navegador de quem criou', async () => {
+  const pedidos = [];
+  const sessoesWeb = { computador: async (dados) => { pedidos.push(dados); return { sessaoId: dados.sessaoId, nome: 'Escritório' }; } };
+  const cabecalhos = { 'X-Sessao': 'sessao-123', 'X-Forwarded-For': '200.108.171.23, 10.0.0.1', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/158.0.0.0' };
+  const rota = await subirRota({ auth: { uid: 'uid-ana' }, conta: { nome: 'Ana Souza' }, sessoesWeb, cabecalhos });
+  try {
+    const criado = await rota.chamar('', { method: 'POST', body: cupomValido });
+    assert.equal(criado.status, 201);
+    assert.deepEqual(pedidos, [{ lojaId: LOJA, sessaoId: 'sessao-123' }]);
+    const bastidores = rota.banco.dados(`CuponsBastidores/${criado.corpo.data.id}`);
+    assert.equal(bastidores.criadoPorUid, 'uid-ana');
+    assert.equal(bastidores.criadoPorNome, 'Ana Souza');
+    assert.equal(bastidores.criadoPorComputador, 'Escritório');
+    assert.equal(bastidores.criadoPorSessao, 'sessao-123');
+    assert.equal(bastidores.criadoPorIp, '200.108.171.23');
+    assert.equal(bastidores.criadoPorNavegador, 'Mozilla/5.0 (Windows NT 10.0) Chrome/158.0.0.0');
+    const doCliente = rota.banco.dados(`Coupons/${criado.corpo.data.id}`);
+    ['criadoPorComputador', 'criadoPorSessao', 'criadoPorIp', 'criadoPorNavegador'].forEach((campo) => assert.ok(!(campo in doCliente), campo));
+  } finally {
+    rota.fechar();
+  }
 });
