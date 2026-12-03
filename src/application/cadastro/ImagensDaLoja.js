@@ -9,6 +9,8 @@ export const LIMITE_ENTRADA_BYTES = 20 * 1024 * 1024;
 export const LIMITE_SAIDA_BYTES = 300 * 1024;
 export const TIPOS_DE_IMAGEM = Object.freeze({
   logo: { campo: 'chatProfileImageUrl', largura: 512, altura: 512 },
+  // Thay, 03/12: a versao da logo para fundo escuro (opcional; a IA de banners usa em fundo escuro).
+  logoEscura: { campo: 'logoFundoEscuroUrl', largura: 512, altura: 512 },
   fachada: { campo: 'coverImageUrl', largura: 1600, altura: 1200 },
   splash: { campo: 'splashImageUrl', largura: 1080, altura: 1920 },
   loading: { campo: 'loadingImageUrl', largura: 512, altura: 512 },

@@ -88,7 +88,7 @@ export function layoutComLogo({ logo = 'cantoDireito', posicao = 'centro', comPr
   return { posicao, ladoALado };
 }
 
-export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema = '', comLogo = false, posicao = 'centro', direcao = '', logo = 'cantoDireito', comReferencia = false }) {
+export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema = '', comLogo = false, posicao = 'centro', direcao = '', logo = 'cantoDireito', comReferencia = false, comLogoEscura = false }) {
   // O Principal sai da IA em 1536 x 1024 e e cortado em 1080 x 500 (sobe e desce): o conteudo fica na
   // faixa central, e o fundo continua ate as bordas, sem branco (antes ficavam faixas brancas no banner).
   const formato = tipo === 'popup'
@@ -108,7 +108,7 @@ export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema
     partes.push('Crie um banner de supermercado para aplicativo.', formato,
       'Visual limpo, chamativo e profissional, no estilo de encarte de supermercado brasileiro.');
     // Ordem das imagens enviadas (entradas): logo, foto do produto, referencia.
-    const ordem = [comLogo && 'a logo da loja', produto && 'a foto do produto', comReferencia && 'uma referência de estilo'].filter(Boolean);
+    const ordem = [comLogo && 'a logo da loja', comLogo && comLogoEscura && 'a logo da loja para fundo escuro', produto && 'a foto do produto', comReferencia && 'uma referência de estilo'].filter(Boolean);
     if (ordem.length > 1) partes.push(`Imagens enviadas, nesta ordem: ${ordem.join(', ')}.`);
     const layout = tipo === 'popup' ? { posicao, ladoALado: false } : layoutComLogo({ logo: comLogo ? logo : 'sem', posicao, comProduto: Boolean(produto) });
     if (produto) {
@@ -119,6 +119,8 @@ export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema
     // O mockup das medidas da logo e do Principal; no popup (vertical) a logo fica so num canto, sem medida.
     if (comLogo && tipo === 'popup') partes.push(`Use a logo da loja no canto superior ${logo === 'cantoEsquerdo' ? 'esquerdo' : 'direito'} do banner.`);
     else if (comLogo && TEXTO_DA_LOGO[logo]) partes.push(TEXTO_DA_LOGO[logo]);
+    // Thay, 03/12: com a versao para fundo escuro, a IA escolhe pela cor do fundo atras da logo.
+    if (comLogo && comLogoEscura) partes.push('A logo tem duas versões: use a versão para fundo escuro se o fundo atrás da logo for escuro, e a outra se for claro.');
     if (!comLogo) partes.push('Não coloque logo.');
     if (comReferencia) partes.push('A referência enviada serve só de inspiração: use as cores, a composição e o clima dela. Não copie textos, logos, marcas nem produtos da referência.');
     partes.push('Textos em português do Brasil, sem erros de ortografia.');
@@ -178,6 +180,9 @@ export class BannerComIa {
     const logoUrl = logo === 'sem' ? null : (loja.chatProfileImageUrl || loja.chatProfileImage || null);
     const imagemDaLogo = logoUrl ? await this.baixar(logoUrl).catch(() => null) : null;
     if (imagemDaLogo) imagens.push(await this.paraPng(imagemDaLogo, 512));
+    const escuraUrl = imagemDaLogo ? (loja.logoFundoEscuroUrl || null) : null;
+    const imagemDaLogoEscura = escuraUrl ? await this.baixar(escuraUrl).catch(() => null) : null;
+    if (imagemDaLogoEscura) imagens.push(await this.paraPng(imagemDaLogoEscura, 512));
     let produto = null;
     if (produtoId) {
       const documento = await this.loja(lojaId).collection('Products').doc(String(produtoId)).get();
@@ -193,7 +198,7 @@ export class BannerComIa {
       const referencia = Buffer.from(String(referenciaBase64), 'base64');
       if (referencia.length) { imagens.push(await this.paraPng(referencia)); comReferencia = true; }
     }
-    return { original: null, imagens, produto, comLogo: Boolean(imagemDaLogo), comReferencia };
+    return { original: null, imagens, produto, comLogo: Boolean(imagemDaLogo), comLogoEscura: Boolean(imagemDaLogoEscura), comReferencia };
   }
 
   // Uma chamada por opcao (n = 1), cada uma com o pedido da sua direcao, em paralelo. O uso soma as tres.
@@ -252,7 +257,7 @@ export class BannerComIa {
     // Tela nova (03/12): no tema, a epoca escolhida vem em `tema` e a descricao em `detalhes`; basta uma.
     if (modo === 'criar' && !produtoId && !String(tema || '').trim() && !String(detalhes || '').trim()) throw recusa('Escolha um produto ou descreva o banner.', 'banner_ia_sem_base');
     const entrada = await this.entradas({ modo, lojaId, imagemBase64, produtoId, logo, referenciaBase64, imagemUrl });
-    const pedidos = DIRECOES_DO_BANNER[modo].map((direcao) => pedidoDoBanner({ modo, tipo, detalhes, produto: entrada.produto, tema, comLogo: entrada.comLogo, posicao, direcao, logo, comReferencia: entrada.comReferencia }));
+    const pedidos = DIRECOES_DO_BANNER[modo].map((direcao) => pedidoDoBanner({ modo, tipo, detalhes, produto: entrada.produto, tema, comLogo: entrada.comLogo, posicao, direcao, logo, comReferencia: entrada.comReferencia, comLogoEscura: Boolean(entrada.comLogoEscura) }));
     const { imagens, uso } = await this.chamarAsOpcoes({ pedidos, qualidade, tamanho: MEDIDAS_DO_BANNER[tipo].pedido, imagens: entrada.imagens });
     const quando = this.serverTimestamp();
     const galeria = this.loja(lojaId).collection('GaleriaDeBanners');
