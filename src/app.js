@@ -9,6 +9,7 @@ import { createAppDoClienteDaLojaRoutes } from './http/routes/appDoClienteDaLoja
 import { createAparenciaDaLojaRoutes } from './http/routes/aparenciaDaLojaRoutes.js';
 import { createBannersDaLojaRoutes } from './http/routes/bannersDaLojaRoutes.js';
 import { createRecursosDaLojaRoutes } from './http/routes/recursosDaLojaRoutes.js';
+import { createPerfilDaLojaRoutes } from './http/routes/perfilDaLojaRoutes.js';
 import { createEntregaDaLojaRoutes } from './http/routes/entregaDaLojaRoutes.js';
 import { createFormasDePagamentoRoutes } from './http/routes/formasDePagamentoRoutes.js';
 import { createSafrapayDaLojaRoutes } from './http/routes/safrapayDaLojaRoutes.js';
@@ -339,6 +340,15 @@ export function createApp({
     sessaoWeb,
     createImagensDaLojaRoutes({ imagensDaLoja, requirePermission, accountForRequest }),
   );
+  // Ajustes > Perfil da loja: categorias do estabelecimento (as mesmas do app gerenciador).
+  if (firestore) {
+    app.use(
+      '/api/loja/perfil',
+      createFirebaseAuthMiddleware({ required: true }),
+      sessaoWeb,
+      createPerfilDaLojaRoutes({ firestore, accountForRequest }),
+    );
+  }
   // Admin da plataforma: login, barreira de admin em toda chamada e registro de quem agiu.
   app.use(
     '/api/admin',
