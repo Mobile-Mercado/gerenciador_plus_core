@@ -156,3 +156,40 @@ test('banner com IA: sem logo nao baixa a logo; referencia vai junto; melhorar u
   await assert.rejects(ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'x', logo: 'meio' }), (falha) => falha.code === 'banner_ia_logo');
   await assert.rejects(ia.gerar('l1', { modo: 'criar', tipo: 'popup', qualidade: 'low', tema: 'x', logo: 'grandeEsquerda' }), (falha) => falha.code === 'banner_ia_logo');
 });
+
+test('banner com IA: com a logo para fundo escuro, as duas versoes vao para a IA', async () => {
+  const comEscura = pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal', comLogo: true, comLogoEscura: true, comReferencia: true });
+  assert.match(comEscura, /nesta ordem: a logo da loja, a logo da loja para fundo escuro, uma referência de estilo/);
+  assert.match(comEscura, /use a versão para fundo escuro se o fundo atrás da logo for escuro/);
+  assert.doesNotMatch(pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal', comLogo: true }), /fundo escuro/);
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1', chatProfileImageUrl: 'https://x/logo.png', logoFundoEscuroUrl: 'https://x/escura.png' } });
+  const baixados = [];
+  const enviadas = [];
+  const fetcher = async (url, opcoes) => {
+    if (!opcoes) { baixados.push(url); return { ok: true, arrayBuffer: async () => new TextEncoder().encode('img').buffer }; }
+    if (opcoes.body instanceof FormData) enviadas.push(opcoes.body.getAll('image[]').length);
+    return { ok: true, json: async () => ({ data: [{ b64_json: Buffer.from('png').toString('base64') }], usage: { output_tokens: 10 } }) };
+  };
+  const sharp = () => { const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, toBuffer: async () => Buffer.from('jpg') }; return cadeia; };
+  const ia = new BannerComIa({ apiKey: 'k', firestore: banco, bucket: { name: 'b', file: () => ({ save: async () => {} }) }, fetcher, sharp, serverTimestamp: () => AGORA });
+  await ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'Natal' });
+  assert.deepEqual(baixados, ['https://x/logo.png', 'https://x/escura.png']);
+  assert.deepEqual(enviadas, [2, 2, 2]);
+  // "Sem logo": nenhuma das duas vai.
+  baixados.length = 0;
+  await ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'Natal', logo: 'sem' });
+  assert.deepEqual(baixados, []);
+});
+
+test('logo para fundo escuro: tipo de imagem proprio, no campo logoFundoEscuroUrl, sem mexer na logo de hoje', async () => {
+  const { TIPOS_DE_IMAGEM, ImagensDaLoja } = await import('../src/application/cadastro/ImagensDaLoja.js');
+  assert.deepEqual(TIPOS_DE_IMAGEM.logoEscura, { campo: 'logoFundoEscuroUrl', largura: 512, altura: 512 });
+  assert.equal(TIPOS_DE_IMAGEM.logo.campo, 'chatProfileImageUrl');
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/l1': { name: 'L1', chatProfileImageUrl: 'https://x/logo.png' } });
+  const imagens = new ImagensDaLoja({ firestore: banco, bucket: { name: 'b', file: () => ({ save: async () => {} }) }, converter: async () => Buffer.from('webp'), agora: () => 1 });
+  const { campo } = await imagens.trocar('l1', 'logoEscura', Buffer.from('png'));
+  assert.equal(campo, 'logoFundoEscuroUrl');
+  const loja = banco.dados('estabelecimentos/l1');
+  assert.match(loja.logoFundoEscuroUrl, /logoEscura_1\.webp/);
+  assert.equal(loja.chatProfileImageUrl, 'https://x/logo.png');
+});
