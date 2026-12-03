@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
+import { PublicoDasNotificacoes } from '../src/application/loja/PublicoDasNotificacoes.js';
+import { EnvioDasNotificacoes, contarFrases, mensagemDoFcm, validarNotificacao } from '../src/application/loja/EnvioDasNotificacoes.js';
+
+// Dados fictícios: loja de marca com três aparelhos; um token morto e um inválido.
+function montar({ falhas = {} } = {}) {
+  const banco = new FirestoreEmMemoria({
+    'estabelecimentos/marca': { whitelabelId: 'br.com.zero.grau' },
+    'FcmTokens/a': { clientID: 'c1', token: 'tok-1', marca: 'br.com.zero.grau' },
+    'FcmTokens/b': { clientID: 'c2', token: 'tok-2', marca: 'br.com.zero.grau' },
+    'FcmTokens/c': { clientID: 'c3', token: 'tok-3', marca: 'br.com.zero.grau' },
+    'FcmTokens/outra': { clientID: 'x', token: 'tok-uau', marca: 'br.com.uaumart' },
+  });
+  const enviadas = [];
+  const push = {
+    async enviar(mensagem) {
+      enviadas.push(mensagem);
+      const erradas = mensagem.tokens.filter((t) => falhas[t]).map((t) => ({ token: t, success: false, code: falhas[t] }));
+      return { successCount: mensagem.tokens.length - erradas.length, failures: erradas };
+    },
+  };
+  const servico = new EnvioDasNotificacoes({ firestore: banco, publico: new PublicoDasNotificacoes({ firestore: banco }), push, serverTimestamp: () => 'agora' });
+  return { banco, servico, enviadas };
+}
+const conta = { uid: 'u1', userDocument: { nome: 'Thayronne Matos', email: 'thay@exemplo.com' } };
+const entrada = { envioId: 'envio-0001', tipo: 'promocao', titulo: 'Hortifrúti em oferta', texto: 'Banana e maçã com 20% até domingo. Corra!', publico: { tipo: 'todos' } };
+
+test('Regras de título e texto', () => {
+  assert.equal(contarFrases('Uma frase só'), 1);
+  assert.equal(contarFrases('Uma. Duas! Três? Quatro'), 4);
+  assert.equal(contarFrases('R$ 9,90 o quilo.'), 1);
+  assert.throws(() => validarNotificacao({ ...entrada, titulo: 'x'.repeat(31) }), { code: 'notificacao_titulo_longo' });
+  assert.throws(() => validarNotificacao({ ...entrada, titulo: 'Oferta. Hoje' }), { code: 'notificacao_titulo_frases' });
+  assert.throws(() => validarNotificacao({ ...entrada, texto: 'y'.repeat(121) }), { code: 'notificacao_texto_longo' });
+  assert.throws(() => validarNotificacao({ ...entrada, texto: 'Um. Dois. Três. Quatro.' }), { code: 'notificacao_texto_frases' });
+  assert.throws(() => validarNotificacao({ ...entrada, tipo: 'outro' }), { code: 'notificacao_tipo' });
+  assert.throws(() => validarNotificacao({ ...entrada, envioId: '1' }), { code: 'notificacao_envio' });
+  assert.equal(validarNotificacao({ ...entrada, titulo: '🍌'.repeat(30) }).titulo.length, 60);
+});
+
+test('Mensagem: kind promocao, canal sem som, sem click_action e sem som no iPhone', () => {
+  const mensagem = mensagemDoFcm(['t'], { ...validarNotificacao(entrada), lojaId: 'marca' });
+  assert.equal(mensagem.data.kind, 'promocao');
+  assert.equal(mensagem.android.notification.channelId, 'pedidos_sem_som');
+  assert.equal(mensagem.android.notification.defaultSound, false);
+  assert.equal(mensagem.android.notification.sound, undefined);
+  assert.equal(JSON.stringify(mensagem).includes('click_action'), false);
+  assert.deepEqual(mensagem.apns.payload.aps, {});
+  assert.deepEqual(mensagem.notification, { title: 'Hortifrúti em oferta', body: 'Banana e maçã com 20% até domingo. Corra!' });
+});
+
+test('Envio: só tokens da marca, apaga os mortos, grava histórico e Log da equipe', async () => {
+  const { banco, servico, enviadas } = montar({ falhas: { 'tok-2': 'messaging/registration-token-not-registered', 'tok-3': 'messaging/internal-error' } });
+  const resultado = await servico.enviar('marca', entrada, { conta });
+  assert.deepEqual(enviadas.flatMap((m) => m.tokens).sort(), ['tok-1', 'tok-2', 'tok-3']);
+  assert.deepEqual(resultado, { envioId: 'envio-0001', clientes: 3, aparelhos: 3, entregues: 1, naoEntregues: 2, tokensRemovidos: 1 });
+  assert.equal(banco.docs.has('FcmTokens/b'), false);
+  assert.equal(banco.docs.has('FcmTokens/c'), true);
+  const historico = banco.docs.get('estabelecimentos/marca/NotificacoesClientes/envio-0001');
+  assert.equal(historico.situacao, 'enviada');
+  assert.equal(historico.titulo, 'Hortifrúti em oferta');
+  assert.equal(historico.entregues, 1);
+  assert.equal(historico.autor.nome, 'Thayronne Matos');
+  const log = [...banco.docs.entries()].find(([caminho]) => caminho.startsWith('estabelecimentos/marca/AcoesEquipe/'))[1];
+  assert.equal(log.acao, 'notificacao_enviada');
+  assert.deepEqual(log.alvo, { tipo: 'notificacaoClientes', id: 'envio-0001', rotulo: 'Hortifrúti em oferta' });
+});
+
+test('Mesmo envio duas vezes: o segundo é recusado e nada sai de novo', async () => {
+  const { servico, enviadas } = montar();
+  await servico.enviar('marca', entrada, { conta });
+  await assert.rejects(servico.enviar('marca', entrada, { conta }), { code: 'notificacao_repetida' });
+  assert.equal(enviadas.length, 1);
+});
+
+test('Público vazio: recusa sem gravar', async () => {
+  const { banco, servico } = montar();
+  await assert.rejects(servico.enviar('marca', { ...entrada, publico: { tipo: 'clientes', clientes: ['ninguem'] } }, { conta }), { code: 'notificacao_sem_publico' });
+  assert.equal([...banco.docs.keys()].some((c) => c.includes('NotificacoesClientes')), false);
+});
+
+test('Falha do FCM no meio: histórico fica como falhou', async () => {
+  const { banco } = montar();
+  const servico = new EnvioDasNotificacoes({ firestore: banco, publico: new PublicoDasNotificacoes({ firestore: banco }), push: { enviar: async () => { throw new Error('fora do ar'); } }, serverTimestamp: () => 'agora' });
+  await assert.rejects(servico.enviar('marca', entrada, { conta }), /fora do ar/);
+  assert.equal(banco.docs.get('estabelecimentos/marca/NotificacoesClientes/envio-0001').situacao, 'falhou');
+});

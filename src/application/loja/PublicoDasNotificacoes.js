@@ -13,6 +13,8 @@ const { APPS_POR_WHITELABEL } = instalacoesApp;
 //   passo 2, item 4). "Aniversário" não tem dado e não entra (item 5).
 // - Clientes escolhidos no app de marca: quem tem conta e token da marca, mesmo sem compra (item 2).
 // - A contagem é de tokens únicos gravados; o envio (passo 3) apaga os que o FCM devolver como mortos.
+// whitelabelId do app Móbile (várias lojas), o WHITELABEL_ID do mobile_cliente (app/example.env).
+export const WHITELABEL_DO_APP_MOBILE = 'br.com.mobile.cliente';
 export const FILTROS_DO_SEGMENTO = Object.freeze(['comprou', 'naoCompraHa', 'carrinho', 'bairro', 'categoria', 'gastoMedioAcima', 'pagouCom', 'recebimento']);
 const DIA = 86400000;
 const recusa = (mensagem, code, statusCode = 400) => new AppError(mensagem, { statusCode, code });
@@ -158,8 +160,22 @@ export class PublicoDasNotificacoes {
     for (let i = 0; i < ids.length; i += 30) lotes.push(ids.slice(i, i + 30));
     const respostas = await Promise.all(lotes.map((lote) => this.firestore.collection('FcmTokens').where('clientID', 'in', lote).get()));
     const dados = respostas.flatMap((snapshot) => snapshot.docs.map((documento) => documento.data() || {}));
-    // App Móbile: fora os tokens de outra marca própria.
-    return unicos(dados.filter((token) => !marcasDeApp.has(String(token.marca || '').toLowerCase())));
+    // App Móbile: fora os tokens de outra marca própria. Token sem marca (versão antiga do app) só entra se
+    // a conta Users não for de app de marca: whitelabelId vazio ou o do app Móbile (revisão do passo 3, item 1).
+    const semMarca = [...new Set(dados.filter((token) => !String(token.marca || '').trim()).map((token) => String(token.clientID || '').trim()).filter((id) => id && !id.includes('/')))];
+    const contaDoMobile = new Set();
+    for (let i = 0; i < semMarca.length; i += 300) {
+      const contas = await this.firestore.getAll(...semMarca.slice(i, i + 300).map((id) => this.firestore.collection('Users').doc(id)));
+      contas.forEach((conta) => {
+        const marca = String(conta.exists ? conta.data()?.whitelabelId || '' : '').trim().toLowerCase();
+        if (conta.exists && (!marca || marca === WHITELABEL_DO_APP_MOBILE)) contaDoMobile.add(conta.id);
+      });
+    }
+    return unicos(dados.filter((token) => {
+      const marca = String(token.marca || '').trim().toLowerCase();
+      if (!marca) return contaDoMobile.has(String(token.clientID || '').trim());
+      return !marcasDeApp.has(marca);
+    }));
   }
 
   async categoriasDosProdutos(lojaId, clientes) {
