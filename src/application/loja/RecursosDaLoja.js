@@ -16,7 +16,7 @@ export const RECURSOS = Object.freeze([
   Object.freeze({ id: 'buscas', nome: 'Relatório de buscas de clientes', cobranca: 'mes', descricao: 'O que os clientes procuram no app e não encontram.' }),
   Object.freeze({ id: 'resumoDoMes', nome: 'Relatório da gestão pessoal', cobranca: 'mes', descricao: 'Resumo de compras do mês para o cliente, no menu do app.' }),
   Object.freeze({ id: 'listaDeCompras', nome: 'Lista de compras', cobranca: 'mes', emBreve: true, descricao: 'Lista de compras do cliente no app.' }),
-  Object.freeze({ id: 'pushPromocional', nome: 'Push promocional', cobranca: 'mes', emBreve: true, descricao: 'Avisos de promoção no celular dos clientes.' }),
+  Object.freeze({ id: 'notificacoesClientes', nome: 'Notificações para clientes', cobranca: 'mes', emBreve: true, descricao: 'Notificações da loja no celular dos clientes, enviadas pelo lojista.' }),
   Object.freeze({ id: 'relatorioParaClientes', nome: 'Relatório para clientes', cobranca: 'mes', emBreve: true, descricao: 'Relatórios enviados aos clientes da loja.' }),
 ]);
 const POR_ID = new Map(RECURSOS.map((recurso) => [recurso.id, recurso]));
