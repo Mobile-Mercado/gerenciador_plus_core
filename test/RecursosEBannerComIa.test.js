@@ -66,6 +66,12 @@ test('banner com IA: precos 1/2/3, pedido com o preco do cadastro e sem inventar
   assert.match(criar, /logo da loja/);
   assert.match(pedidoDoBanner({ modo: 'ajustar', tipo: 'principal' }), /Não invente nem altere nenhum texto/);
   assert.match(pedidoDoBanner({ modo: 'completar', tipo: 'principal' }), /Complete apenas o fundo/);
+  // Revisao de 03/12: sem pedir fundo livre (virava faixa branca), fundo ate as bordas, posicao do produto.
+  const principal = pedidoDoBanner({ modo: 'ajustar', tipo: 'principal' });
+  assert.doesNotMatch(principal, /fundo livre/);
+  assert.match(principal, /continua até todas as bordas/);
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', produto: { nome: 'Café', preco: 18.9 }, posicao: 'direita' }), /produto à direita do banner/);
+  assert.match(pedidoDoBanner({ modo: 'ajustar', tipo: 'principal', direcao: 'Layout desta opção: X.' }), /Layout desta opção: X\./);
 });
 
 test('banner com IA: gera 3 opcoes, grava na galeria e lanca o uso do mes (custo so para o Admin)', async () => {
@@ -85,7 +91,10 @@ test('banner com IA: gera 3 opcoes, grava na galeria e lanca o uso do mes (custo
   const resultado = await ia.gerar('l1', { modo: 'criar', tipo: 'principal', qualidade: 'medium', tema: 'semana do hortifrúti' }, { email: 'dono@loja', nome: 'Dono' });
   assert.equal(resultado.opcoes.length, 3);
   assert.equal(resultado.valor, 2);
-  assert.equal(corpos[0].n, 3);
+  // Revisao de 03/12: uma chamada por opcao, cada uma com a sua direcao.
+  assert.equal(corpos.length, 3);
+  assert.ok(corpos.every((corpo) => corpo.n === 1));
+  assert.equal(new Set(corpos.map((corpo) => corpo.prompt)).size, 3);
   assert.equal(salvos.length, 3);
   const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
   const daLoja = await recursos.usoDoMes('l1');
@@ -93,4 +102,6 @@ test('banner com IA: gera 3 opcoes, grava na galeria e lanca o uso do mes (custo
   assert.equal(daLoja.itens[0].custoUsd, undefined);
   assert.ok('custoUsd' in (await recursos.usoDoMes('l1', { paraAdmin: true })).itens[0]);
   await assert.rejects(ia.gerar('l1', { modo: 'criar', qualidade: 'low' }), (falha) => falha.code === 'banner_ia_sem_base');
+  // So a descricao, sem epoca: vale.
+  assert.equal((await ia.gerar('l1', { modo: 'criar', qualidade: 'low', detalhes: 'fundo verde, frete grátis' })).opcoes.length, 3);
 });

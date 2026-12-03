@@ -37,6 +37,7 @@ const gerarComIaSchema = z.object({
   imagemBase64: z.string().max(4_000_000).optional(),
   produtoId: z.string().min(1).max(120).regex(/^[^/]+$/).optional(),
   tema: z.string().max(400).optional().default(''),
+  posicao: z.enum(['esquerda', 'centro', 'direita']).optional().default('centro'),
 }).strict();
 const usarDaGaleriaSchema = z.object({ tipo: z.enum(['principal', 'popup']), inicio: z.string().min(1).max(40), fim: z.string().min(1).max(40) }).strict();
 const atorDaLoja = (request) => ({ uid: request.auth?.uid || null, email: request.auth?.email || null, nome: request.auth?.name || null });
