@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
+import { PublicoDasNotificacoes, validarFiltros } from '../src/application/loja/PublicoDasNotificacoes.js';
+
+const AGORA = new Date('2026-12-03T12:00:00.000Z');
+const diasAtras = (dias) => new Date(AGORA.getTime() - dias * 86400000);
+
+// Dados fictícios: loja Móbile (sem app próprio) e loja de marca (Zero Grau).
+function montar() {
+  const banco = new FirestoreEmMemoria({
+    'estabelecimentos/movel': { name: 'Loja Móbile' },
+    'estabelecimentos/marca': { name: 'Loja Marca', whitelabelId: 'br.com.zero.grau' },
+    'estabelecimentos/movel/Products/p1': { categoryId: 'bebidas' },
+    'estabelecimentos/movel/Products/p2': { categoryId: 'padaria' },
+    'FcmTokens/t1': { clientID: 'ana', token: 'tok-ana', platform: 'android' },
+    'FcmTokens/t1b': { clientID: 'ana', token: 'tok-ana' },
+    'FcmTokens/t2': { clientID: 'bruno', token: 'tok-bruno', platform: 'ios' },
+    'FcmTokens/t3': { clientID: 'bruno', token: 'tok-bruno-zg', marca: 'br.com.zero.grau' },
+    'FcmTokens/t4': { clientID: 'carla', token: 'tok-carla' },
+    'FcmTokens/t5': { clientID: 'davi', token: 'tok-davi-zg', marca: 'br.com.zero.grau' },
+    'FcmTokens/t6': { clientID: 'fabio', token: 'tok-fabio' },
+    'Users/davi': { name: 'Davi Costa', whitelabelId: 'br.com.zero.grau' },
+    'Users/bruno': { name: 'Bruno Reis', whitelabelId: 'br.com.zero.grau' },
+    'Users/gil': { name: 'Gil Matos', whitelabelId: 'br.com.zero.grau' },
+  });
+  const movel = banco.doc('estabelecimentos/movel');
+  const marca = banco.doc('estabelecimentos/marca');
+  const pedido = (id, dados) => banco.docs.set(`PurchaseRequests/${id}`, dados);
+  pedido('o1', { companyReference: movel, clientId: 'ana', clientName: 'Ana Lima', createdAt: diasAtras(3), total: 80, address: { neighborhood: 'Praia do Canto' }, purchasePayment: { paymentType: 'PaymentType.pix' }, productsCart: [{ product: { id: 'p1' } }] });
+  pedido('o2', { companyReference: movel, clientId: 'bruno', clientName: 'Bruno Reis', createdAt: diasAtras(45), total: 30, address: { neighborhood: 'Jardim da Penha' }, purchasePayment: { paymentType: 'PaymentType.money' }, modoRecebimento: 'retirada', productsCart: [{ product: { id: 'p2' } }] });
+  pedido('o3', { companyReference: movel, clientId: 'carla', clientName: 'Carla Dias', createdAt: diasAtras(1), total: 50, isTest: true });
+  pedido('o4', { companyReference: movel, clientId: 'eva', clientName: 'Eva Prado', createdAt: diasAtras(2), total: 40, currentPurchaseStatus: 'PurchaseStatus.denied' });
+  pedido('o5', { companyReference: marca, clientId: 'bruno', clientName: 'Bruno Reis', createdAt: diasAtras(5), total: 200 });
+  // Carrinhos: Fábio nunca comprou e deixou item; Ana tem carrinho vazio; Bruno, carrinho antigo.
+  banco.docs.set('Users/fabio/ShoppingCart/movel', { companyRef: movel, createdAt: diasAtras(2) });
+  banco.docs.set('Users/fabio/ShoppingCart/movel/Items/p1', { quantity: 1 });
+  banco.docs.set('Users/ana/ShoppingCart/movel', { companyRef: movel, createdAt: diasAtras(1) });
+  banco.docs.set('Users/bruno/ShoppingCart/movel', { companyRef: movel, createdAt: diasAtras(40) });
+  banco.docs.set('Users/bruno/ShoppingCart/movel/Items/p2', { quantity: 2 });
+  return new PublicoDasNotificacoes({ firestore: banco, agora: () => AGORA });
+}
+
+test('App Móbile, Todos: só quem comprou na loja, sem teste, sem recusado, sem token de outra marca, token único', async () => {
+  const publico = await montar().publico('movel', { tipo: 'todos' });
+  assert.deepEqual(publico.tokens.map((t) => t.token).sort(), ['tok-ana', 'tok-bruno']);
+  assert.equal(publico.clientes, 2);
+  assert.equal(publico.aparelhos, 2);
+  assert.equal(publico.marca, null);
+});
+
+test('App de marca, Todos: todos os tokens da marca, comprando ou não', async () => {
+  const publico = await montar().publico('marca', { tipo: 'todos' });
+  // tok-bruno não tem marca e Bruno tem conta na marca (Users.whitelabelId): entra também.
+  assert.deepEqual(publico.tokens.map((t) => t.token).sort(), ['tok-bruno', 'tok-bruno-zg', 'tok-davi-zg']);
+  assert.equal(publico.marca, 'br.com.zero.grau');
+});
+
+test('Segmento: filtros por compra recente, bairro, categoria, gasto, pagamento e recebimento', async () => {
+  const servico = montar();
+  const ids = async (filtros) => (await servico.publico('movel', { tipo: 'segmento', filtros })).tokens.map((t) => t.clientId).sort();
+  assert.deepEqual(await ids([{ tipo: 'comprou', dias: 7 }]), ['ana']);
+  assert.deepEqual(await ids([{ tipo: 'naoCompraHa', dias: 30 }]), ['bruno']);
+  assert.deepEqual(await ids([{ tipo: 'bairro', bairros: ['jardim da penha'] }]), ['bruno']);
+  assert.deepEqual(await ids([{ tipo: 'categoria', categoriaId: 'bebidas' }]), ['ana']);
+  assert.deepEqual(await ids([{ tipo: 'gastoMedioAcima', valor: 50 }]), ['ana']);
+  assert.deepEqual(await ids([{ tipo: 'pagouCom', forma: 'dinheiro' }]), ['bruno']);
+  assert.deepEqual(await ids([{ tipo: 'recebimento', modo: 'entrega' }]), ['ana']);
+  assert.deepEqual(await ids([{ tipo: 'comprou', dias: 90 }, { tipo: 'recebimento', modo: 'retirada' }]), ['bruno']);
+  assert.deepEqual(await ids([{ tipo: 'comprou', dias: 7 }, { tipo: 'recebimento', modo: 'retirada' }]), []);
+});
+
+test('Segmento na loja de marca usa os tokens da marca dos compradores', async () => {
+  const publico = await montar().publico('marca', { tipo: 'segmento', filtros: [{ tipo: 'comprou', dias: 7 }] });
+  assert.deepEqual(publico.tokens.map((t) => t.token).sort(), ['tok-bruno', 'tok-bruno-zg']);
+});
+
+test('Clientes escolhidos', async () => {
+  const publico = await montar().publico('movel', { tipo: 'clientes', clientes: ['bruno'] });
+  assert.deepEqual(publico.tokens.map((t) => t.token), ['tok-bruno']);
+  await assert.rejects(montar().publico('movel', { tipo: 'clientes', clientes: [] }), { code: 'publico_sem_cliente' });
+});
+
+test('Opções: bairros e clientes que compraram, só nome e id', async () => {
+  const opcoes = await montar().opcoes('movel');
+  assert.deepEqual(opcoes.bairros, ['Jardim da Penha', 'Praia do Canto']);
+  assert.deepEqual(opcoes.clientes, [{ id: 'ana', nome: 'Ana Lima' }, { id: 'bruno', nome: 'Bruno Reis' }]);
+});
+
+test('Filtros inválidos são recusados', () => {
+  assert.throws(() => validarFiltros([]), { code: 'publico_sem_filtro' });
+  assert.throws(() => validarFiltros([{ tipo: 'carrinho' }]), { code: 'publico_filtro' });
+  assert.throws(() => validarFiltros([{ tipo: 'comprou', dias: 3 }]), { code: 'publico_filtro' });
+  assert.throws(() => validarFiltros([{ tipo: 'pagouCom', forma: 'boleto' }]), { code: 'publico_filtro' });
+});
+
+test('Loja inexistente', async () => {
+  await assert.rejects(montar().publico('nada', { tipo: 'todos' }), { code: 'loja_nao_encontrada' });
+});
+
+test('Carrinho: quem deixou item no carrinho da loja no período, comprando ou não', async () => {
+  const servico = montar();
+  const ids = async (filtros) => (await servico.publico('movel', { tipo: 'segmento', filtros })).tokens.map((t) => t.clientId).sort();
+  assert.deepEqual(await ids([{ tipo: 'carrinho', dias: 7 }]), ['fabio']);
+  assert.deepEqual(await ids([{ tipo: 'carrinho', dias: 60 }]), ['bruno', 'fabio']);
+  assert.deepEqual(await ids([{ tipo: 'carrinho', dias: 60 }, { tipo: 'pagouCom', forma: 'dinheiro' }]), ['bruno']);
+});
+
+test('App de marca: busca de clientes traz contas da marca com token, mesmo sem compra', async () => {
+  const opcoes = await montar().opcoes('marca');
+  assert.deepEqual(opcoes.clientes, [{ id: 'bruno', nome: 'Bruno Reis' }, { id: 'davi', nome: 'Davi Costa' }]);
+  const publico = await montar().publico('marca', { tipo: 'clientes', clientes: ['davi'] });
+  assert.deepEqual(publico.tokens.map((t) => t.token), ['tok-davi-zg']);
+});
+
+test('App de marca: token sem marca de conta da marca entra; de outra marca não; com marca entra uma vez', async () => {
+  const banco = new FirestoreEmMemoria({
+    'estabelecimentos/marca': { whitelabelId: 'br.com.zero.grau' },
+    'Users/zg1': { name: 'Lia Prado', whitelabelId: 'br.com.zero.grau' },
+    'Users/uau1': { name: 'Rui Alves', whitelabelId: 'br.com.uaumart' },
+    'FcmTokens/a': { clientID: 'zg1', token: 'tok-antigo-zg' },
+    'FcmTokens/b': { clientID: 'uau1', token: 'tok-antigo-uau' },
+    'FcmTokens/c': { clientID: 'zg1', token: 'tok-novo-zg', marca: 'br.com.zero.grau', platform: 'android' },
+    'FcmTokens/d': { clientID: 'zg1', token: 'tok-novo-zg', marca: 'br.com.zero.grau', platform: 'android' },
+  });
+  const publico = await new PublicoDasNotificacoes({ firestore: banco, agora: () => AGORA }).publico('marca', { tipo: 'todos' });
+  assert.deepEqual(publico.tokens.map((t) => t.token).sort(), ['tok-antigo-zg', 'tok-novo-zg']);
+  assert.equal(publico.aparelhos, 2);
+  assert.equal(publico.clientes, 1);
+});

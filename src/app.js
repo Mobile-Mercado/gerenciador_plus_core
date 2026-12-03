@@ -10,6 +10,8 @@ import { createAparenciaDaLojaRoutes } from './http/routes/aparenciaDaLojaRoutes
 import { createBannersDaLojaRoutes } from './http/routes/bannersDaLojaRoutes.js';
 import { createRecursosDaLojaRoutes } from './http/routes/recursosDaLojaRoutes.js';
 import { createPerfilDaLojaRoutes } from './http/routes/perfilDaLojaRoutes.js';
+import { createNotificacoesDaLojaRoutes } from './http/routes/notificacoesDaLojaRoutes.js';
+import { PublicoDasNotificacoes } from './application/loja/PublicoDasNotificacoes.js';
 import { createEntregaDaLojaRoutes } from './http/routes/entregaDaLojaRoutes.js';
 import { createFormasDePagamentoRoutes } from './http/routes/formasDePagamentoRoutes.js';
 import { createSafrapayDaLojaRoutes } from './http/routes/safrapayDaLojaRoutes.js';
@@ -347,6 +349,15 @@ export function createApp({
       createFirebaseAuthMiddleware({ required: true }),
       sessaoWeb,
       createPerfilDaLojaRoutes({ firestore, accountForRequest }),
+    );
+  }
+  // Marketing > Notificacoes: quem recebe (passo 2 do plano de notificacoes para clientes).
+  if (firestore) {
+    app.use(
+      '/api/loja/notificacoes',
+      createFirebaseAuthMiddleware({ required: true }),
+      sessaoWeb,
+      createNotificacoesDaLojaRoutes({ publicoDasNotificacoes: new PublicoDasNotificacoes({ firestore }), recursosDaLoja, requirePermission, accountForRequest }),
     );
   }
   // Admin da plataforma: login, barreira de admin em toda chamada e registro de quem agiu.
