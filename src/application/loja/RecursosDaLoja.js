@@ -16,7 +16,9 @@ export const RECURSOS = Object.freeze([
   Object.freeze({ id: 'buscas', nome: 'Relatório de buscas de clientes', cobranca: 'mes', descricao: 'O que os clientes procuram no app e não encontram.' }),
   Object.freeze({ id: 'resumoDoMes', nome: 'Relatório da gestão pessoal', cobranca: 'mes', descricao: 'Resumo de compras do mês para o cliente, no menu do app.' }),
   Object.freeze({ id: 'listaDeCompras', nome: 'Lista de compras', cobranca: 'mes', emBreve: true, descricao: 'Lista de compras do cliente no app.' }),
-  Object.freeze({ id: 'notificacoesClientes', nome: 'Notificações para clientes', cobranca: 'mes', emBreve: true, descricao: 'Notificações da loja no celular dos clientes, enviadas pelo lojista.' }),
+  // Thay, 03/12: em breve para todas as lojas, mas o Admin pode liberar antes numa loja (Zero Grau), com
+  // bonus. O lojista continua sem contratar ate o lancamento (tirar o emBreve quando o preco for definido).
+  Object.freeze({ id: 'notificacoesClientes', nome: 'Notificações para clientes', cobranca: 'mes', emBreve: true, liberavelAntes: true, descricao: 'Notificações da loja no celular dos clientes, enviadas pelo lojista.' }),
   Object.freeze({ id: 'relatorioParaClientes', nome: 'Relatório para clientes', cobranca: 'mes', emBreve: true, descricao: 'Relatórios enviados aos clientes da loja.' }),
 ]);
 const POR_ID = new Map(RECURSOS.map((recurso) => [recurso.id, recurso]));
@@ -36,7 +38,8 @@ const iso = (valor) => {
 // Situacao efetiva de um recurso numa loja. `registro`: recursos.{id} da loja (ou nada); `usaHoje`: a
 // loja ja usava o recurso antes da virada.
 export function situacaoDoRecurso(recurso, registro, { usaHoje = false, agora = new Date() } = {}) {
-  if (recurso.emBreve) return { situacao: 'emBreve', ligado: false };
+  // Em breve, salvo na loja em que o Admin liberou antes do lancamento (liberadoAntes).
+  if (recurso.emBreve && !(recurso.liberavelAntes && registro?.liberadoAntes)) return { situacao: 'emBreve', ligado: false };
   const bonusAte = registro?.bonusAte ? new Date(registro.bonusAte) : null;
   if (registro?.situacao === 'desligado') return { situacao: 'desligado', ligado: false };
   if (bonusAte && dia(agora) <= dia(bonusAte)) return { situacao: 'bonus', ligado: true, bonusAte: bonusAte.toISOString() };
@@ -91,7 +94,7 @@ export class RecursosDaLoja {
     return RECURSOS.map((recurso) => {
       const registro = data.recursos?.[recurso.id] || null;
       const situacao = situacaoDoRecurso(recurso, registro, { usaHoje: usa[recurso.id] === true, agora });
-      const item = { id: recurso.id, nome: recurso.nome, descricao: recurso.descricao, cobranca: recurso.cobranca, preco: precos[recurso.id], emBreve: recurso.emBreve === true, ...situacao };
+      const item = { id: recurso.id, nome: recurso.nome, descricao: recurso.descricao, cobranca: recurso.cobranca, preco: precos[recurso.id], emBreve: recurso.emBreve === true, liberavelAntes: recurso.liberavelAntes === true, ...situacao };
       if (paraAdmin) {
         item.usaHoje = usa[recurso.id] === true;
         item.virada = registro?.virada || null;
@@ -145,8 +148,10 @@ export class RecursosDaLoja {
   async alterarNoAdmin(lojaId, recursoId, { ligado, bonusAte, virada } = {}, ator = {}) {
     const recurso = POR_ID.get(recursoId);
     if (!recurso) throw recusa('Recurso não encontrado.', 'recurso_nao_encontrado', 404);
-    if (recurso.emBreve) throw recusa(`${recurso.nome} ainda não está disponível.`, 'recurso_em_breve', 409);
+    if (recurso.emBreve && !recurso.liberavelAntes) throw recusa(`${recurso.nome} ainda não está disponível.`, 'recurso_em_breve', 409);
     const campos = {};
+    // Antes do lancamento, ligar ou dar bonus libera o recurso so nesta loja.
+    const liberarAntes = recurso.emBreve && (ligado === true || (bonusAte !== undefined && bonusAte !== null));
     const historico = { por: ator.email || ator.uid || null, origem: 'admin' };
     let efeito = null;
     if (bonusAte !== undefined) {
@@ -172,6 +177,7 @@ export class RecursosDaLoja {
       historico.acao = ligado ? 'ligou' : 'desligou';
       efeito = ligado === true;
     }
+    if (liberarAntes) campos.liberadoAntes = true;
     const { atualizacao } = await this.gravar(lojaId, recursoId, campos, historico);
     await this.loja(lojaId).update({ ...atualizacao, ...(efeito === null ? {} : this.efeitos(recursoId, efeito)) });
     return (await this.listar(lojaId, { paraAdmin: true })).find((item) => item.id === recursoId);

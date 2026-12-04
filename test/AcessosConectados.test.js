@@ -293,7 +293,7 @@ test('5.10: o BFF de dados nunca le nem grava SessoesWeb nem IpsNomeados; rotas 
   const policy = new ManagerDataAccessPolicy({ firestore: new FirestoreEmMemoria({}) });
   const actor = { uid: 'uid-dono', establishmentId: 'loja-1', hasEstablishment: true };
   const negado = (erro) => erro.statusCode === 403;
-  for (const colecao of ['SessoesWeb', 'IpsNomeados', 'AparelhosDoUsuario']) {
+  for (const colecao of ['SessoesWeb', 'IpsNomeados', 'AparelhosDoUsuario', 'NotificacoesClientes']) {
     // eslint-disable-next-line no-await-in-loop
     await assert.rejects(policy.assertRead({ actor, target: { kind: 'collection', path: `estabelecimentos/loja-1/${colecao}` } }), negado);
     // eslint-disable-next-line no-await-in-loop

@@ -58,6 +58,30 @@ test('Admin: bonus ate 02/03/2027, desligar e virada, com historico so no Admin'
   assert.equal((await recursos.salvarPrecos({ popup: 29.9 })).popup, 29.9);
 });
 
+// Thay, 03/12: Notificacoes para clientes continua "em breve", mas o Admin libera antes so na Zero Grau,
+// com bonus ate 31/03/2027. Falha com o codigo de antes: o Admin recebia recurso_em_breve.
+test('em breve: o Admin libera antes so numa loja, com bonus; o lojista continua sem contratar', async () => {
+  const banco = new FirestoreEmMemoria({ 'estabelecimentos/zg': { name: 'ZG' }, 'estabelecimentos/outra': { name: 'Outra' } });
+  const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
+  const liberado = await recursos.alterarNoAdmin('zg', 'notificacoesClientes', { bonusAte: '2027-03-31' }, { email: 'thay@mobile' });
+  assert.equal(liberado.situacao, 'bonus');
+  assert.equal(liberado.bonusAte, '2027-03-31T12:00:00.000Z');
+  await recursos.exigir('zg', 'notificacoesClientes');
+  const gravado = (await banco.collection('estabelecimentos').doc('zg').get()).data().recursos.notificacoesClientes;
+  assert.equal(gravado.liberadoAntes, true);
+  assert.equal(gravado.situacao, 'contratado');
+  assert.equal(gravado.historico[0].acao, 'bônus grátis até 2027-03-31');
+  // Outra loja: continua em breve e o lojista nao contrata.
+  assert.equal((await recursos.listar('outra')).find((r) => r.id === 'notificacoesClientes').situacao, 'emBreve');
+  await assert.rejects(recursos.exigir('outra', 'notificacoesClientes'), (falha) => falha.code === 'recurso_nao_contratado');
+  await assert.rejects(recursos.contratar('zg', 'notificacoesClientes'), (falha) => falha.code === 'recurso_em_breve');
+  // Em breve sem liberacao antes (Lista de compras): o Admin continua recusado.
+  await assert.rejects(recursos.alterarNoAdmin('zg', 'listaDeCompras', { ligado: true }), (falha) => falha.code === 'recurso_em_breve');
+  // Desligar no Admin: volta a nao valer na loja.
+  assert.equal((await recursos.alterarNoAdmin('zg', 'notificacoesClientes', { ligado: false })).ligado, false);
+  await assert.rejects(recursos.exigir('zg', 'notificacoesClientes'), (falha) => falha.code === 'recurso_nao_contratado');
+});
+
 test('banner com IA: precos 1/2/3, pedido com o preco do cadastro e sem inventar texto', () => {
   assert.deepEqual(PRECO_DA_GERACAO, { low: 1, medium: 2, high: 3 });
   assert.equal(precoDoProdutoNoApp({ currentPrice: 9.9, promotionalPrice: 7.5 }, AGORA.getTime()), 7.5);
