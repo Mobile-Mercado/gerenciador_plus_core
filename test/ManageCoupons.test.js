@@ -596,6 +596,7 @@ test('RP-14: repositorio le o ResumoClientes da loja; sem resumo, os pedidos del
   const { FirestoreCouponRepository } = await import('../src/infra/firebase/FirestoreCouponRepository.js');
   const { FirestoreEmMemoria } = await import('./apoio/firestoreEmMemoria.js');
   const comResumo = new FirestoreEmMemoria({
+    'estabelecimentos/loja-1': { name: 'Loja 1' },
     'estabelecimentos/loja-1/ResumoClientes/00': { clientes: { 'u-ana': { userId: 'u-ana', nome: 'Ana', telefone: '27998765432' }, 'name:sem id': { userId: null, nome: 'Sem id' } } },
     'estabelecimentos/loja-1/ResumoClientes/07': { clientes: { 'u-bia': { userId: 'u-bia', nome: 'Bia', telefone: '' } } },
   });
@@ -608,7 +609,24 @@ test('RP-14: repositorio le o ResumoClientes da loja; sem resumo, os pedidos del
   semResumo.docs.set('PurchaseRequests/p2', { clientId: 'u-cai', clientName: 'Caio', companyReference: loja2 });
   semResumo.docs.set('PurchaseRequests/p3', { clientId: 'u-outra', clientName: 'Outra', companyReference: semResumo.collection('estabelecimentos').doc('loja-9') });
   assert.deepEqual(await new FirestoreCouponRepository({ firestore: semResumo }).listClientesDaLoja('loja-2'),
-    [{ userId: 'u-cai', nome: 'Caio', telefone: '27911112222' }]);
+    [{ userId: 'u-cai', nome: 'Caio', telefone: '27911112222', email: '' }]);
+});
+
+test('Thay, 04/12: cupom pessoal tambem para quem nunca comprou, se for cliente da loja; busca por e-mail', async () => {
+  const { FirestoreCouponRepository } = await import('../src/infra/firebase/FirestoreCouponRepository.js');
+  const { FirestoreEmMemoria } = await import('./apoio/firestoreEmMemoria.js');
+  const banco = new FirestoreEmMemoria({
+    'estabelecimentos/zg': { name: 'ZG', whitelabelId: 'br.com.zero.grau' },
+    'Users/u-nunca': { name: 'Nunca Comprou', whitelabelId: 'br.com.zero.grau', userAuthId: 'uid-nunca', email: 'nunca@exemplo.test' },
+    'Users/u-fora': { name: 'De Fora', whitelabelId: 'br.com.gsatacarejo', userAuthId: 'uid-fora' },
+  });
+  const repositorio = new FirestoreCouponRepository({ firestore: banco });
+  assert.deepEqual(await repositorio.findClienteDaLoja('u-nunca', 'zg'), { userId: 'u-nunca', userAuthId: 'uid-nunca' });
+  assert.equal(await repositorio.findClienteDaLoja('u-fora', 'zg'), null);
+  const manager = createManager();
+  manager.couponRepository.listClientesDaLoja = (id) => repositorio.listClientesDaLoja(id);
+  manager.requireEstablishment = async () => ({ establishmentId: 'zg' });
+  assert.deepEqual((await manager.buscarClientes({ actorUid: 'uid', busca: 'NUNCA@exemplo' })).map((c) => c.userId), ['u-nunca']);
 });
 
 test('RP-14: rota GET /api/coupons/clientes pede a permissao de cupons', async () => {

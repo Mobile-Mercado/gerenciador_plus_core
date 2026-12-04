@@ -1,9 +1,11 @@
 import { CouponRepository } from '../../domain/coupons/CouponRepository.js';
+import { CarrinhoDoCliente } from '../../application/loja/CarrinhoDoCliente.js';
 
 export class FirestoreCouponRepository extends CouponRepository {
-  constructor({ firestore }) {
+  constructor({ firestore, clientesDaLoja = null }) {
     super();
     this.firestore = firestore;
+    this.clientesDaLoja = clientesDaLoja || new CarrinhoDoCliente({ firestore });
   }
 
   get collection() {
@@ -77,31 +79,26 @@ export class FirestoreCouponRepository extends CouponRepository {
   // Clientes da loja para escolher o destinatario do cupom pessoal: { userId, nome, telefone }.
   // Le o ResumoClientes da loja (16 blocos, functions/resumoClientes.js); loja sem o resumo gerado
   // cai nos pedidos dela. So clientes com id do Users (o cupom pessoal precisa dele).
+  // A mesma base da tela Clientes (Thay, 04/12): quem comprou e quem nunca comprou.
+  // Sem ResumoClientes (nenhum comprador na base), quem comprou vem dos pedidos da loja, como antes.
   async listClientesDaLoja(establishmentId) {
-    const loja = this.firestore.collection('estabelecimentos').doc(String(establishmentId));
-    const blocos = await loja.collection('ResumoClientes').get();
-    const porId = new Map();
-    blocos.docs.forEach((bloco) => {
-      Object.values(bloco.data()?.clientes || {}).forEach((cliente) => {
-        if (cliente?.userId && !porId.has(cliente.userId)) {
-          porId.set(cliente.userId, { userId: cliente.userId, nome: cliente.nome || '', telefone: cliente.telefone || '' });
-        }
-      });
-    });
-    if (blocos.empty) {
+    const todos = await this.clientesDaLoja.todosDaLoja(String(establishmentId));
+    const porId = new Map(todos.map((cliente) => [cliente.userId, { userId: cliente.userId, nome: cliente.nome, telefone: cliente.telefone, email: cliente.email }]));
+    if (!todos.some((cliente) => cliente.comprou)) {
+      const loja = this.firestore.collection('estabelecimentos').doc(String(establishmentId));
       const pedidos = await this.firestore.collection('PurchaseRequests').where('companyReference', '==', loja).get();
       pedidos.docs.forEach((pedido) => {
         const dados = pedido.data() || {};
         if (dados.clientId && !porId.has(dados.clientId)) {
-          porId.set(dados.clientId, { userId: dados.clientId, nome: dados.clientName || '', telefone: dados.clientePhoneNumber || '' });
+          porId.set(dados.clientId, { userId: dados.clientId, nome: dados.clientName || '', telefone: dados.clientePhoneNumber || '', email: '' });
         }
       });
     }
     return [...porId.values()];
   }
 
-  // O pedido guarda em clientId o id do Users do cliente (nao o uid): um pedido dele nesta loja
-  // basta para ele ser cliente da loja.
+  // Cliente da loja: tem pedido nela ou esta na base da tela Clientes (cadastro da marca ou carrinho nela,
+  // Thay, 04/12: cupom tambem para quem nunca comprou). O pedido guarda em clientId o id do Users.
   async findClienteDaLoja(userId, establishmentId) {
     const usuario = await this.firestore.collection('Users').doc(String(userId)).get();
     const userAuthId = usuario.exists ? usuario.data()?.userAuthId : null;
@@ -109,6 +106,8 @@ export class FirestoreCouponRepository extends CouponRepository {
     const loja = this.firestore.collection('estabelecimentos').doc(String(establishmentId));
     const pedidos = await this.firestore.collection('PurchaseRequests')
       .where('clientId', '==', usuario.id).where('companyReference', '==', loja).limit(1).get();
-    return pedidos.empty ? null : { userId: usuario.id, userAuthId };
+    if (!pedidos.empty) return { userId: usuario.id, userAuthId };
+    const daLoja = (await this.clientesDaLoja.todosDaLoja(String(establishmentId))).some((cliente) => cliente.userId === usuario.id);
+    return daLoja ? { userId: usuario.id, userAuthId } : null;
   }
 }

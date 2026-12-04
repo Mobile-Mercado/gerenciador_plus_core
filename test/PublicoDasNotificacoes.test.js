@@ -90,18 +90,37 @@ test('Opções: só os bairros dos pedidos da loja', async () => {
   assert.deepEqual(opcoes, { bairros: ['Jardim da Penha', 'Praia do Canto'] });
 });
 
-test('Busca de clientes no app Móbile: por nome ou telefone, devolve nome e 4 últimos dígitos', async () => {
+// Base da busca: a mesma da tela Clientes (quem comprou e quem nunca comprou), aqui fictícia.
+const BASE = {
+  movel: [
+    { userId: 'ana', nome: 'Ana Lima', telefone: '27990001234', email: 'ana@exemplo.test', comprou: true },
+    { userId: 'bruno', nome: 'Bruno Reis', telefone: '(27) 99000-5678', email: '', comprou: true },
+    { userId: 'hugo', nome: 'Hugo Sem Compra', telefone: '27991112222', email: 'hugo@exemplo.test', comprou: false },
+  ],
+  marca: [
+    { userId: 'davi', nome: 'Davi Costa', telefone: '+55 27 98888-4321', email: '', comprou: false },
+    { userId: 'bruno-zg', nome: 'Bruno Reis', telefone: '', email: '', comprou: true },
+    { userId: 'gil', nome: 'Gil Matos', telefone: '', email: 'gil@exemplo.test', comprou: false },
+  ],
+};
+function comBase() {
   const servico = montar();
-  assert.deepEqual(await servico.buscarClientes('movel', 'ana'), [{ id: 'ana', nome: 'Ana Lima', final: '1234' }]);
-  assert.deepEqual(await servico.buscarClientes('movel', 'BRUNO'), [{ id: 'bruno', nome: 'Bruno Reis', final: '5678' }]);
-  assert.deepEqual(await servico.buscarClientes('movel', '(27) 99000-5678'), [{ id: 'bruno', nome: 'Bruno Reis', final: '5678' }]);
-  assert.deepEqual(await servico.buscarClientes('movel', '5678'), [{ id: 'bruno', nome: 'Bruno Reis', final: '5678' }]);
+  servico.clientesDaLoja = { todosDaLoja: async (lojaId) => BASE[lojaId] || [] };
+  return servico;
+}
+
+test('Busca de clientes no app Móbile: nome, telefone ou e-mail; devolve nome, 4 últimos dígitos e se recebe', async () => {
+  const servico = comBase();
+  assert.deepEqual(await servico.buscarClientes('movel', 'ana'), [{ id: 'ana', nome: 'Ana Lima', final: '1234', recebe: true }]);
+  assert.deepEqual(await servico.buscarClientes('movel', 'BRUNO'), [{ id: 'bruno', nome: 'Bruno Reis', final: '5678', recebe: true }]);
+  assert.deepEqual(await servico.buscarClientes('movel', '(27) 99000-5678'), [{ id: 'bruno', nome: 'Bruno Reis', final: '5678', recebe: true }]);
+  assert.deepEqual(await servico.buscarClientes('movel', 'ANA@EXEMPLO'), [{ id: 'ana', nome: 'Ana Lima', final: '1234', recebe: true }]);
+  // Nunca comprou e não tem aparelho: aparece, sem receber.
+  assert.deepEqual(await servico.buscarClientes('movel', 'hugo@'), [{ id: 'hugo', nome: 'Hugo Sem Compra', final: '2222', recebe: false }]);
   assert.deepEqual(await servico.buscarClientes('movel', 'a'), []);
   assert.deepEqual(await servico.buscarClientes('movel', '123'), []);
-  // Carla só tem pedido de teste: fica fora.
-  assert.deepEqual(await servico.buscarClientes('movel', 'carla'), []);
   const resultado = JSON.stringify(await servico.buscarClientes('movel', 'ana'));
-  assert.equal(resultado.includes('99000'), false);
+  assert.equal(resultado.includes('99000') || resultado.includes('@'), false);
 });
 
 test('Filtros inválidos são recusados', () => {
@@ -123,12 +142,11 @@ test('Carrinho: quem deixou item no carrinho da loja no período, comprando ou n
   assert.deepEqual(await ids([{ tipo: 'carrinho', dias: 60 }, { tipo: 'pagouCom', forma: 'dinheiro' }]), ['bruno']);
 });
 
-test('App de marca: busca de clientes traz contas da marca com token, mesmo sem compra', async () => {
-  const servico = montar();
-  assert.deepEqual(await servico.buscarClientes('marca', 'da'), [{ id: 'davi', nome: 'Davi Costa', final: '4321' }]);
-  assert.deepEqual(await servico.buscarClientes('marca', 're'), [{ id: 'bruno-zg', nome: 'Bruno Reis', final: '' }]);
-  // Gil tem conta na marca e nenhum token: fica fora.
-  assert.deepEqual(await servico.buscarClientes('marca', 'gil'), []);
+test('App de marca: busca traz todas as contas da loja; quem não tem aparelho vem com recebe false', async () => {
+  const servico = comBase();
+  assert.deepEqual(await servico.buscarClientes('marca', 'da'), [{ id: 'davi', nome: 'Davi Costa', final: '4321', recebe: true }]);
+  assert.deepEqual(await servico.buscarClientes('marca', 're'), [{ id: 'bruno-zg', nome: 'Bruno Reis', final: '', recebe: true }]);
+  assert.deepEqual(await servico.buscarClientes('marca', 'gil@exemplo'), [{ id: 'gil', nome: 'Gil Matos', final: '', recebe: false }]);
   const publico = await montar().publico('marca', { tipo: 'clientes', clientes: ['davi'] });
   assert.deepEqual(publico.tokens.map((t) => t.token), ['tok-davi-zg']);
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { CarrinhoDoCliente } from '../src/application/loja/CarrinhoDoCliente.js';
+import { CarrinhoDoCliente, achaNaBusca } from '../src/application/loja/CarrinhoDoCliente.js';
 import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
 
 // Tela Clientes (mockup "Perfil do cliente" aprovado em 03/12): "Carrinho agora" na gaveta do cliente.
@@ -63,4 +63,21 @@ test('sem compra: cadastros do app da marca e quem tem carrinho na loja, sem que
   assert.deepEqual(Object.keys(depois.carrinhos).sort(), ['u-comprou', 'u-movel']);
   assert.equal(depois.carrinhos['u-comprou'], '2026-12-02T10:00:00.000Z');
   assert.ok(readFileSync(new URL('../src/http/routes/clientesDaLojaRoutes.js', import.meta.url), 'utf8').includes("router.get('/sem-compra', requirePermission('clients.view')"));
+});
+
+test('todos da loja: quem comprou e quem nunca comprou, uma vez cada; busca por nome, telefone ou e-mail', async () => {
+  const banco = new FirestoreEmMemoria({
+    'estabelecimentos/zg': { name: 'ZG', whitelabelId: 'br.com.zero.grau' },
+    'estabelecimentos/zg/ResumoClientes/00': { clientes: { 'u-comprou': { userId: 'u-comprou', nome: 'Comprou', telefone: '27993110000', email: 'compra@exemplo.com' } } },
+    'Users/u-comprou': { name: 'Comprou', whitelabelId: 'br.com.zero.grau' },
+    'Users/u-marca': { name: 'Ana Cadastro', whitelabelId: 'br.com.zero.grau', email: 'ana@exemplo.com', phone: '+5527990001234' },
+  });
+  const todos = await new CarrinhoDoCliente({ firestore: banco }).todosDaLoja('zg');
+  assert.deepEqual(todos.map((c) => [c.userId, c.comprou]).sort(), [['u-comprou', true], ['u-marca', false]]);
+  const ana = todos.find((c) => c.userId === 'u-marca');
+  assert.equal(achaNaBusca(ana, 'ANA@exemplo.com'), true);
+  assert.equal(achaNaBusca(ana, 'cadastro'), true);
+  assert.equal(achaNaBusca(ana, '27990001234'), true);
+  assert.equal(achaNaBusca(ana, 'outra'), false);
+  assert.equal(achaNaBusca(ana, '123'), false);
 });
