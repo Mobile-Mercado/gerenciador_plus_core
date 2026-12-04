@@ -1,4 +1,10 @@
 import { AppError } from '../../domain/errors/AppError.js';
+import instalacoesApp from '../../../functions/instalacoesApp.js';
+
+const { APPS_POR_WHITELABEL } = instalacoesApp;
+// Thay, 03/12: "Sem compra" na tela Clientes, para acoes de marketing. Guardada por 10 minutos por loja.
+const GUARDA_DOS_SEM_COMPRA_MS = 10 * 60 * 1000;
+const CAMPOS_DO_CADASTRO = ['name', 'nome', 'email', 'phone', 'telefone', 'cpf', 'birthDate', 'birthday', 'dateOfBirth', 'dataNascimento', 'createAt', 'createdAt', 'provedoresDeLogin'];
 
 // Tela Clientes do Gerenciador Web (mockup "Perfil do cliente" aprovado em 03/12): a secao "Carrinho
 // agora" da gaveta do cliente. O carrinho fica em Users/{cliente}/ShoppingCart (um por loja, com
@@ -10,8 +16,69 @@ const paraData = (valor) => {
 };
 
 export class CarrinhoDoCliente {
-  constructor({ firestore }) {
+  constructor({ firestore, agora = () => Date.now() }) {
     this.firestore = firestore;
+    this.agora = agora;
+    this.guardados = new Map();
+  }
+
+  // Quem tem cadastro e nunca fez pedido nesta loja: no app proprio da loja (Users.whitelabelId da marca),
+  // todos os cadastros da marca; em qualquer loja, quem tem carrinho com item nela. Quem ja comprou vem do
+  // ResumoClientes (a lista da tela). Devolve { clientes: [{ userId, nome, email, telefone, cpf,
+  // aniversario, cadastroEm, provedoresDeLogin, carrinhoDesde }] }.
+  async semCompra(lojaId) {
+    const guardado = this.guardados.get(lojaId);
+    if (guardado && guardado.ate > this.agora()) return guardado.valor;
+    const loja = this.firestore.collection('estabelecimentos').doc(lojaId);
+    const [documento, resumos, carrinhos] = await Promise.all([
+      loja.get(),
+      loja.collection('ResumoClientes').get(),
+      this.firestore.collectionGroup('ShoppingCart').where('companyRef', '==', loja).get(),
+    ]);
+    if (!documento.exists) throw new AppError('Loja não encontrada.', { statusCode: 404, code: 'loja_nao_encontrada' });
+    const compraram = new Set();
+    resumos.docs.forEach((bloco) => Object.entries(bloco.data()?.clientes || {}).forEach(([chave, cliente]) => {
+      compraram.add(String(chave));
+      if (cliente?.userId) compraram.add(String(cliente.userId));
+    }));
+    const marca = String(documento.data()?.whitelabelId || '').trim();
+    const cadastros = new Map();
+    if (APPS_POR_WHITELABEL[marca.toLowerCase()]) {
+      const daMarca = await this.firestore.collection('Users').where('whitelabelId', '==', marca).select(...CAMPOS_DO_CADASTRO).get();
+      daMarca.docs.forEach((usuario) => { if (!compraram.has(usuario.id)) cadastros.set(usuario.id, usuario.data() || {}); });
+    }
+    // Carrinho com item nesta loja, de quem nunca comprou nela (inclui o app Mobile de varias lojas).
+    const carrinhoDesde = new Map();
+    await Promise.all(carrinhos.docs.map(async (carrinho) => {
+      const userId = carrinho.ref.parent.parent?.id || '';
+      if (!userId || compraram.has(userId)) return;
+      const itens = await carrinho.ref.collection('Items').limit(1).get();
+      if (itens.empty) return;
+      const dados = carrinho.data() || {};
+      const data = paraData(dados.updatedAt) || paraData(dados.createdAt);
+      if (data && (!carrinhoDesde.has(userId) || carrinhoDesde.get(userId) < data)) carrinhoDesde.set(userId, data);
+      if (!carrinhoDesde.has(userId)) carrinhoDesde.set(userId, null);
+    }));
+    const faltam = [...carrinhoDesde.keys()].filter((id) => !cadastros.has(id));
+    if (faltam.length) {
+      const lidos = await this.firestore.getAll(...faltam.map((id) => this.firestore.collection('Users').doc(id)));
+      lidos.forEach((usuario) => { if (usuario.exists) cadastros.set(usuario.id, usuario.data() || {}); });
+    }
+    const clientes = [...cadastros.entries()].map(([userId, u]) => ({
+      userId,
+      nome: String(u.name || u.nome || '').trim() || 'Cliente sem nome',
+      email: u.email || '',
+      telefone: u.phone || u.telefone || '',
+      cpf: u.cpf || '',
+      aniversario: paraData(u.birthDate || u.birthday || u.dateOfBirth || u.dataNascimento)?.toISOString() || null,
+      cadastroEm: paraData(u.createAt || u.createdAt)?.toISOString() || null,
+      provedoresDeLogin: Array.isArray(u.provedoresDeLogin) ? u.provedoresDeLogin : [],
+      carrinhoDesde: carrinhoDesde.get(userId)?.toISOString() || null,
+    }));
+    const valor = { clientes };
+    if (this.guardados.size > 200) this.guardados.clear();
+    this.guardados.set(lojaId, { valor, ate: this.agora() + GUARDA_DOS_SEM_COMPRA_MS });
+    return valor;
   }
 
   // { itens: [{ nome, quantidade }], desde: ISO da data mais recente do carrinho ou null }.
