@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
 import { PublicoDasNotificacoes } from '../src/application/loja/PublicoDasNotificacoes.js';
-import { EnvioDasNotificacoes, contarFrases, mensagemDoFcm, validarNotificacao } from '../src/application/loja/EnvioDasNotificacoes.js';
+import { EnvioDasNotificacoes, contarFrases, mensagemDoFcm, validarDestino, validarNotificacao } from '../src/application/loja/EnvioDasNotificacoes.js';
 
 // Dados fictícios: loja de marca com três aparelhos; um token morto e um inválido.
 function montar({ falhas = {} } = {}) {
@@ -97,4 +97,41 @@ test('Histórico: envios da loja do mais novo ao mais antigo, sem tokens', async
   assert.equal(lista[0].criadoEm, '2026-12-01T10:00:00.000Z');
   assert.deepEqual(lista[0].publico, { tipo: 'segmento', filtros: [{ tipo: 'comprou', dias: 30 }] });
   assert.equal(JSON.stringify(lista).includes('tok-'), false);
+});
+
+test('Destino: Início por padrão; lista fechada; produto e categoria pedem item; link só https', () => {
+  assert.deepEqual(validarDestino({}), { destino: 'inicio', destinoId: '' });
+  assert.deepEqual(validarDestino({ destino: 'ofertas', destinoId: 'ignorado' }), { destino: 'ofertas', destinoId: '' });
+  assert.deepEqual(validarDestino({ destino: 'produto', destinoId: ' p1 ' }), { destino: 'produto', destinoId: 'p1' });
+  assert.deepEqual(validarDestino({ destino: 'link', destinoId: 'https://exemplo.com/oferta' }), { destino: 'link', destinoId: 'https://exemplo.com/oferta' });
+  assert.throws(() => validarDestino({ destino: 'outra' }), { code: 'notificacao_destino' });
+  assert.throws(() => validarDestino({ destino: 'categoria' }), { code: 'notificacao_destino_sem_item' });
+  assert.throws(() => validarDestino({ destino: 'produto', destinoId: 'a/b' }), { code: 'notificacao_destino_sem_item' });
+  assert.throws(() => validarDestino({ destino: 'link', destinoId: 'http://exemplo.com' }), { code: 'notificacao_destino_link' });
+  assert.throws(() => validarDestino({ destino: 'link', destinoId: 'javascript:alert(1)' }), { code: 'notificacao_destino_link' });
+});
+
+test('Destino vai em data.destino e data.destinoId, nunca em click_action, e fica no histórico', async () => {
+  const { banco, servico, enviadas } = montar();
+  banco.docs.set('estabelecimentos/marca/ProductCategories/frios', { name: 'Frios' });
+  await servico.enviar('marca', { ...entrada, envioId: 'envio-dest-1', destino: 'categoria', destinoId: 'frios' }, { conta });
+  assert.equal(enviadas[0].data.destino, 'categoria');
+  assert.equal(enviadas[0].data.destinoId, 'frios');
+  assert.equal(enviadas[0].android.data.destino, 'categoria');
+  assert.equal(JSON.stringify(enviadas[0]).includes('click_action'), false);
+  const [registro] = await servico.historico('marca');
+  assert.deepEqual(registro.destino, { tipo: 'categoria', id: 'frios' });
+  // Sem destino: Início, como antes.
+  await servico.enviar('marca', { ...entrada, envioId: 'envio-dest-2' }, { conta });
+  assert.equal(enviadas.at(-1).data.destino, 'inicio');
+  assert.equal(enviadas.at(-1).data.destinoId, '');
+});
+
+test('Destino com produto ou categoria de outra loja é recusado sem enviar nada', async () => {
+  const { banco, servico, enviadas } = montar();
+  banco.docs.set('estabelecimentos/outra/Products/p9', { name: 'Café' });
+  await assert.rejects(servico.enviar('marca', { ...entrada, envioId: 'envio-dest-3', destino: 'produto', destinoId: 'p9' }, { conta }), { code: 'notificacao_destino_item' });
+  await assert.rejects(servico.enviar('marca', { ...entrada, envioId: 'envio-dest-4', destino: 'categoria', destinoId: 'nada' }, { conta }), { code: 'notificacao_destino_item' });
+  assert.equal(enviadas.length, 0);
+  assert.equal(banco.docs.has('estabelecimentos/marca/NotificacoesClientes/envio-dest-3'), false);
 });
