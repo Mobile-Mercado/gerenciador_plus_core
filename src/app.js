@@ -172,7 +172,7 @@ export function createApp({
     app.use(
       '/api/sessoes-web',
       createFirebaseAuthMiddleware({ required: true }),
-      createSessoesWebRoutes({ sessoesWeb, accountForRequest }),
+      createSessoesWebRoutes({ sessoesWeb, accountForRequest, requirePermission }),
     );
   }
   app.use(

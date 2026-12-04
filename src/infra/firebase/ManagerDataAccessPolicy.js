@@ -705,8 +705,9 @@ function caminhosTocados(data, ehUpdate) {
 // integrador (IntegradorDaLoja, cola 65, item 4.11: so o Admin da plataforma libera a troca), os acessos
 // conectados (SessoesWeb e IpsNomeados, item 5.10: o IP so aparece no Admin) e os pedidos prontos para o
 // caixa (ReturnSales, itens 5.13 e 4.21: o reenvio ao Linear passa pela rota do Core, uma vez so por pedido;
-// a venda tem dado do cliente). O BFF nunca passa.
-const SUBCOLECOES_SO_DO_CORE = new Set(['entregadoresPrivado', 'IntegradorDaLoja', 'SessoesWeb', 'IpsNomeados', 'ReturnSales', 'MotivosDaSeparacao', 'LinhaDoIntegrador']);
+// a venda tem dado do cliente). Aparelhos por usuario (AparelhosDoUsuario, 03/12): so o dono pela rota
+// do Core muda "Permitir mais de um aparelho". O BFF nunca passa.
+const SUBCOLECOES_SO_DO_CORE = new Set(['entregadoresPrivado', 'IntegradorDaLoja', 'SessoesWeb', 'IpsNomeados', 'ReturnSales', 'MotivosDaSeparacao', 'LinhaDoIntegrador', 'AparelhosDoUsuario']);
 
 function isSoDoCore(path) {
   const parts = pathParts(path);

@@ -7,6 +7,8 @@ import { FieldValue } from 'firebase-admin/firestore';
 // colecoes (bloqueio geral) e o BFF de dados nao passa (ManagerDataAccessPolicy, SUBCOLECOES_SO_DO_CORE).
 export const SESSOES_WEB = 'SessoesWeb';
 export const IPS_NOMEADOS = 'IpsNomeados';
+// Aparelhos por usuario (03/12): estabelecimentos/{loja}/AparelhosDoUsuario/{uid} { variosAparelhos, origem, porUid, em }.
+export const APARELHOS_DO_USUARIO = 'AparelhosDoUsuario';
 const LOTE = 400;
 
 export class FirestoreSessoesWebRepository {
@@ -42,6 +44,20 @@ export class FirestoreSessoesWebRepository {
   async listarAtivas({ lojaId }) {
     const lidos = await this.loja(lojaId).collection(SESSOES_WEB).where('encerradaEm', '==', null).get();
     return lidos.docs.map((doc) => ({ sessaoId: doc.id, ...doc.data() }));
+  }
+
+  async lerPermissao({ lojaId, uid }) {
+    const lido = await this.loja(lojaId).collection(APARELHOS_DO_USUARIO).doc(uid).get();
+    return lido.exists ? lido.data() : null;
+  }
+
+  async gravarPermissao({ lojaId, uid, dados }) {
+    await this.loja(lojaId).collection(APARELHOS_DO_USUARIO).doc(uid).set({ ...dados, em: this.serverTimestamp() });
+  }
+
+  async listarPermissoes({ lojaId }) {
+    const lidos = await this.loja(lojaId).collection(APARELHOS_DO_USUARIO).get();
+    return lidos.docs.map((doc) => ({ uid: doc.id, ...doc.data() }));
   }
 
   async listarIpsNomeados({ lojaId }) {

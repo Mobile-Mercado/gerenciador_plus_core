@@ -1,5 +1,5 @@
 import { AppError } from '../../domain/errors/AppError.js';
-import { sessaoEncerrada } from '../../application/sessoes/SessoesWeb.js';
+import { AGUARDANDO, aparelhoAguardando, sessaoEncerrada } from '../../application/sessoes/SessoesWeb.js';
 
 // Item 5.10 "Acessos conectados": confere o cabecalho X-Sessao das chamadas da conta de loja.
 // - Sessao encerrada pelo Admin (ou apagada pela limpeza de 7 dias sem uso): 401 sessao_encerrada.
@@ -48,9 +48,10 @@ export function createSessaoWebGuard({
       if (!sessaoId) {
         throw new AppError('Entre novamente neste computador.', { statusCode: 401, code: 'sessao_obrigatoria' });
       }
-      if ((await sessoesWeb.situacao({ lojaId: conta.establishmentId, sessaoId })) !== 'ativa') {
-        throw sessaoEncerrada();
-      }
+      const situacao = await sessoesWeb.situacao({ lojaId: conta.establishmentId, sessaoId });
+      // Aparelhos por usuario (03/12): navegador aguardando a liberacao do dono recebe 403 aparelho_aguardando.
+      if (situacao === AGUARDANDO) throw aparelhoAguardando();
+      if (situacao !== 'ativa') throw sessaoEncerrada();
       next();
     } catch (error) {
       next(error);
