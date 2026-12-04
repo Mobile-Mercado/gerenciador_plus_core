@@ -196,6 +196,7 @@ test('ofertas: sem ofertas.fundo.cor vale o offerColor; fundo "cor" e lojista se
     abertura: {
       tipo: 'imagem', imagemUrl: 'https://splash/antiga.webp', animacaoUrl: null, animacaoPropria: false, cor: null,
       rodapeLigado: true, rodape: 'Powered by: Móbile', rodapeCor: '#FFFFFF', tempoMinimo: 0,
+    animacaoTelaInteira: false, animacaoTamanho: 100, animacaoVertical: 'centro', animacaoHorizontal: 'centro',
     },
     primeiraTela: padroesDoBloco('primeiraTela'),
     boasVindas: padroesDoBloco('boasVindas'),

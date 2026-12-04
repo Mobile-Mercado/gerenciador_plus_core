@@ -46,6 +46,7 @@ test('padroes: loja sem nada gravado le os padroes do mockup aprovado', async ()
   });
   assert.deepEqual(lida.abertura, {
     tipo: 'imagem', animacaoUrl: null, cor: null, rodapeLigado: true, rodape: 'Powered by: Móbile', rodapeCor: '#FFFFFF', tempoMinimo: 0,
+    animacaoTelaInteira: false, animacaoTamanho: 100, animacaoVertical: 'centro', animacaoHorizontal: 'centro',
     imagemUrl: 'https://splash/antiga.webp', animacaoPropria: false,
   });
   assert.deepEqual(lida.boasVindas, {
@@ -344,4 +345,15 @@ test('galeria de carregamentos: Lottie entra na galeria; a loja escolhe uma da g
   await app.salvar('loja-1', { aparenciaHome: { carregamento: { animacaoUrl: null } } });
   assert.deepEqual(aparenciaDaHome(banco.dados(LOJA).aparenciaHome).carregamento, { animacaoUrl: null });
   assert.deepEqual(aparenciaDaHome({}).carregamento, { animacaoUrl: null });
+});
+
+test('Abertura (Thay, 04/12): tela inteira, tamanho e alinhamento da animação, com padrão e faixa', () => {
+  assert.deepEqual(
+    ['animacaoTelaInteira', 'animacaoTamanho', 'animacaoVertical', 'animacaoHorizontal'].map((campo) => padroesDoBloco('abertura')[campo]),
+    [false, 100, 'centro', 'centro'],
+  );
+  const lido = blocoDaLoja('abertura', { abertura: { animacaoTelaInteira: true, animacaoTamanho: 150, animacaoVertical: 'base', animacaoHorizontal: 'direita' } });
+  assert.deepEqual([lido.animacaoTelaInteira, lido.animacaoTamanho, lido.animacaoVertical, lido.animacaoHorizontal], [true, 150, 'base', 'direita']);
+  const fora = blocoDaLoja('abertura', { abertura: { animacaoTamanho: 300, animacaoVertical: 'lado' } });
+  assert.deepEqual([fora.animacaoTamanho, fora.animacaoVertical], [100, 'centro']);
 });
