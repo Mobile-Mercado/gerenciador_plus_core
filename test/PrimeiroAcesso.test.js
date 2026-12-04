@@ -45,7 +45,7 @@ test('padroes: loja sem nada gravado le os padroes do mockup aprovado', async ()
     imagemUrl: null, escurecer: 0, rodapeLigado: false, rodape: '', rodapeCor: '#7A8099',
   });
   assert.deepEqual(lida.abertura, {
-    tipo: 'imagem', animacaoUrl: null, cor: null, rodapeLigado: true, rodape: 'Powered by: Móbile', rodapeCor: '#FFFFFF', tempoMinimo: 0,
+    tipo: 'imagem', animacaoUrl: null, cor: null, rodapeLigado: true, rodape: 'Powered by: Móbile', rodapeCor: '#FFFFFF', tempoMinimo: 0, tempoMaximo: 10,
     animacaoTelaInteira: false, animacaoTamanho: 100, animacaoHorizontal: 50, animacaoVertical: 50,
     imagemUrl: 'https://splash/antiga.webp', animacaoPropria: false,
   });
@@ -356,4 +356,11 @@ test('Abertura (Thay, 04/12): tela inteira, tamanho e posição da animação po
   assert.deepEqual([lido.animacaoTelaInteira, lido.animacaoTamanho, lido.animacaoHorizontal, lido.animacaoVertical], [true, 150, 0, 100]);
   const fora = blocoDaLoja('abertura', { abertura: { animacaoTamanho: 300, animacaoVertical: 'base', animacaoHorizontal: 120 } });
   assert.deepEqual([fora.animacaoTamanho, fora.animacaoVertical, fora.animacaoHorizontal], [100, 50, 50]);
+});
+
+test('Abertura (Thay, 04/12): tempo máximo de 0 a 20 s, padrão 10 s', () => {
+  assert.equal(padroesDoBloco('abertura').tempoMaximo, 10);
+  assert.equal(blocoDaLoja('abertura', { abertura: { tempoMaximo: 15.5 } }).tempoMaximo, 15.5);
+  assert.equal(blocoDaLoja('abertura', { abertura: { tempoMaximo: 21 } }).tempoMaximo, 10);
+  assert.equal(blocoDaLoja('abertura', { abertura: { tempoMaximo: 0 } }).tempoMaximo, 0);
 });

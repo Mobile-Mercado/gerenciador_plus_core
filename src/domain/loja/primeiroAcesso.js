@@ -45,6 +45,8 @@ export const BLOCOS_DA_JORNADA = Object.freeze({
     rodapeCor: cor('#FFFFFF'),
     // Padrao 0 (cola B57-03h, item 1; antes, 1,5 s): sem espera, salvo a loja que escolheu.
     tempoMinimo: numero(0, 6, 0.5, 0),
+    // Thay, 04/12: tempo máximo da Abertura na tela, de 0 a 20 s, padrão 10 s.
+    tempoMaximo: numero(0, 20, 0.5, 10),
     // Thay, 04/12: a animação ocupa a tela inteira (cobrindo, cortando as sobras) ou fica no tamanho
     // (% dos 260 de hoje). Posição por deslizante, em % do espaço livre: horizontal 0 = encostada à
     // esquerda, 100 = à direita; vertical 0 = em cima, 100 = embaixo; 50 = no centro. Na tela inteira,
