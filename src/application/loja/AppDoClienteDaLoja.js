@@ -11,7 +11,7 @@ export const DOCUMENTO_DE_PADROES = 'aparenciaPadrao/padroes';
 
 // Funcoes do app e aparencia da Home de cada loja (contrato da versao 55, itens 5 e 6; cola
 // RP-13). O Admin grava: featureFlags.{retirada, substituicao, resumoDoMes, cuponsFiscais}
-// e aparenciaHome.{topo, meio, fim, rodape, preposicaoBusca}; a propria loja grava so
+// e aparenciaHome.{topo, meio, fim, rodape, preposicaoBusca, todasCategorias (cola B57-61)}; a propria loja grava so
 // featureFlags.cuponsFiscais (PATCH /api/loja/app-do-cliente, cola RP-58). Cada chave e gravada sozinha
 // (featureFlags.x, aparenciaHome.x), para nao apagar promotions, banners e allBannersTypes, que o
 // app Gerenciador le no mesmo mapa. O debito nao passa mais por aqui: a loja liga e desliga nas

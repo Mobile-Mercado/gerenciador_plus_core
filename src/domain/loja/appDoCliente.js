@@ -23,6 +23,10 @@ export const BLOCOS_DA_HOME = Object.freeze({
 });
 export const PREPOSICOES_DA_BUSCA = Object.freeze(['no', 'na', 'nos', 'nas', 'em']);
 export const PREPOSICAO_PADRAO = 'no';
+// Cola do Thay B57-61: estilo da tela "Todas as categorias" do app do cliente. Janela e a tela de
+// hoje (padrao, tambem quando o campo nao existe); vidro, clara e degrade abrem a tela inteira em cards.
+export const ESTILOS_TODAS_CATEGORIAS = Object.freeze(['janela', 'vidro', 'clara', 'degrade']);
+export const ESTILO_TODAS_CATEGORIAS_PADRAO = 'janela';
 
 // Item 2: formas de pagamento. cobradoEm: 'entrega' e presencial (na entrega ou na retirada).
 export const FORMAS_DE_PAGAMENTO = Object.freeze({
@@ -54,6 +58,7 @@ export function aparenciaDaHome(gravada) {
   return {
     ...blocos,
     preposicaoBusca: PREPOSICOES_DA_BUSCA.includes(valor.preposicaoBusca) ? valor.preposicaoBusca : PREPOSICAO_PADRAO,
+    todasCategorias: ESTILOS_TODAS_CATEGORIAS.includes(valor.todasCategorias) ? valor.todasCategorias : ESTILO_TODAS_CATEGORIAS_PADRAO,
   };
 }
 
