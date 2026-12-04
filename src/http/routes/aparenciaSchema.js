@@ -131,6 +131,13 @@ export const animacaoPadraoSchema = z.object({
   incluirAnimacaoPropria: z.boolean().optional(),
 }).strict();
 
+// Cola do Thay (04/12), item 6: uma animação de carregamento para a galeria.
+export const carregamentoDaGaleriaSchema = z.object({
+  conteudoBase64: z.string().min(1).max(170000),
+  tipoArquivo: z.string().min(1).max(40),
+  nome: z.string().max(120).optional(),
+}).strict();
+
 // Criador de icones com IA (Thay, 27/11): uma categoria por chamada.
 export const iconeComIaSchema = z.object({
   categoriaId: z.string().trim().min(1).max(120).regex(/^[^/]+$/),

@@ -324,3 +324,24 @@ test('B56-27: o envio da imagem da Abertura (splashImageUrl) e recusado, pela ro
     assert.equal(bancoDaRota.dados(LOJA).splashImageUrl, 'https://splash/antiga.webp');
   });
 });
+
+// Cola do Thay (04/12), item 6: galeria de animações de carregamento e a escolha de cada loja.
+test('galeria de carregamentos: Lottie entra na galeria; a loja escolhe uma da galeria ou volta ao spinner', async () => {
+  const { AppDoClienteDaLoja } = await import('../src/application/loja/AppDoClienteDaLoja.js');
+  const { aparenciaDaHome } = await import('../src/domain/loja/appDoCliente.js');
+  const { banco, armazenamento, aparencia } = montar();
+  assert.deepEqual(await aparencia.galeriaDeCarregamentos(), []);
+  const { item, galeria } = await aparencia.adicionarCarregamento({ conteudoBase64: base64(json(LOTTIE)), tipoArquivo: 'application/json', nome: 'carrinho.json' }, { uid: 'admin-1' });
+  assert.equal(item.nome, 'carrinho.json');
+  assert.ok(armazenamento.salvos.at(-1).caminho.startsWith('appMobile/aparenciaPadrao/carregamentos/carregamento_'));
+  assert.deepEqual(galeria, [item]);
+  await assert.rejects(aparencia.adicionarCarregamento({ conteudoBase64: base64(json({ x: 1 })), tipoArquivo: 'application/json' }), (erro) => erro.code === 'aparencia_animacao_nao_lottie');
+
+  const app = new AppDoClienteDaLoja({ firestore: banco, serverTimestamp: () => AGORA });
+  await assert.rejects(app.salvar('loja-1', { aparenciaHome: { carregamento: { animacaoUrl: 'https://outro/site.json' } } }), (erro) => erro.code === 'carregamento_fora_da_galeria');
+  await app.salvar('loja-1', { aparenciaHome: { carregamento: { animacaoUrl: item.animacaoUrl } } });
+  assert.deepEqual(banco.dados(LOJA).aparenciaHome.carregamento, { animacaoUrl: item.animacaoUrl });
+  await app.salvar('loja-1', { aparenciaHome: { carregamento: { animacaoUrl: null } } });
+  assert.deepEqual(aparenciaDaHome(banco.dados(LOJA).aparenciaHome).carregamento, { animacaoUrl: null });
+  assert.deepEqual(aparenciaDaHome({}).carregamento, { animacaoUrl: null });
+});

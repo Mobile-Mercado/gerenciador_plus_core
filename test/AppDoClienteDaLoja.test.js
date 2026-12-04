@@ -39,7 +39,7 @@ test('app do cliente: padroes do contrato (so Resumo do mes ligado; Home 2, 2, 2
   assert.deepEqual(await app.ler('loja-1'), {
     lojaId: 'loja-1',
     featureFlags: { retirada: false, substituicao: false, resumoDoMes: true, cuponsFiscais: true },
-    aparenciaHome: { topo: 2, meio: 3, fim: 2, rodape: 2, preposicaoBusca: 'no', todasCategorias: 'janela' },
+    aparenciaHome: { topo: 2, meio: 3, fim: 2, rodape: 2, preposicaoBusca: 'no', todasCategorias: 'janela', carregamento: { animacaoUrl: null } },
     // Cola B56-08: modelo e ajustes finais de cada bloco, como gravados; sem gravacao, null.
     ajustesDaHome: { topoModelo: null, topoAjustes: null, meioModelo: null, meioAjustes: null, fimModelo: null, fimAjustes: null },
   });
@@ -53,7 +53,7 @@ test('app do cliente: cada chave gravada sozinha; promotions, banners e allBanne
   // Cola B56-08: trocar o Fim grava tambem o modelo (nenhum) e os ajustes finais do Fim 4 (tabela B1).
   const fim4 = { larguraCards: 136, espacoCards: 8, tamanhoTitulo: 21 };
   assert.deepEqual(loja.aparenciaHome, { fim: 4, fimModelo: null, fimAjustes: fim4, rodape: 1, preposicaoBusca: 'na' });
-  assert.deepEqual(resultado.app.aparenciaHome, { topo: 2, meio: 2, fim: 4, rodape: 1, preposicaoBusca: 'na', todasCategorias: 'janela' });
+  assert.deepEqual(resultado.app.aparenciaHome, { topo: 2, meio: 2, fim: 4, rodape: 1, preposicaoBusca: 'na', todasCategorias: 'janela', carregamento: { animacaoUrl: null } });
   assert.deepEqual(resultado.antes, {
     'featureFlags.retirada': false, 'featureFlags.resumoDoMes': true, 'aparenciaHome.fim': 2, 'aparenciaHome.fimModelo': null, 'aparenciaHome.fimAjustes': null,
     'aparenciaHome.rodape': 2, 'aparenciaHome.preposicaoBusca': 'no',
@@ -219,7 +219,7 @@ test('rota do Admin /app-do-cliente: so booleanos nos interruptores e os blocos 
     assert.equal((await chamar('PATCH', caminho, null, { aparenciaHome: { preposicaoBusca: 'pelo' } })).status, 400);
     const ok = await chamar('PATCH', caminho, null, { featureFlags: { substituicao: true }, aparenciaHome: { topo: 3, fim: 4 } });
     assert.equal(ok.status, 200);
-    assert.deepEqual((await ok.json()).data.aparenciaHome, { topo: 3, meio: 2, fim: 4, rodape: 2, preposicaoBusca: 'no', todasCategorias: 'janela' });
+    assert.deepEqual((await ok.json()).data.aparenciaHome, { topo: 3, meio: 2, fim: 4, rodape: 2, preposicaoBusca: 'no', todasCategorias: 'janela', carregamento: { animacaoUrl: null } });
     assert.equal(banco.dados(LOJA).featureFlags.substituicao, true);
     assert.equal((await (await chamar('GET', caminho)).json()).data.featureFlags.substituicao, true);
   });
