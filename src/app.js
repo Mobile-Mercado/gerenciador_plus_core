@@ -90,6 +90,7 @@ export function createApp({
   bannersDaLoja,
   instalacoesDosApps,
   maisVendidosDaLoja = null,
+  aberturasDoApp = null,
   alertasDoAdmin = null,
   historicoDoProduto = null,
   produtosForaDoApp = null,
@@ -165,7 +166,7 @@ export function createApp({
       '/api/app',
       createAppCheckMiddleware({ exigir: env.APP_USUARIO_EXIGE_APP_CHECK, verificar: verificarAppCheck }),
       createFirebaseAuthMiddleware({ required: true }),
-      createAppUsuarioRoutes({ maisVendidosDaLoja }),
+      createAppUsuarioRoutes({ maisVendidosDaLoja, aberturasDoApp }),
     );
   }
   // Item 5.10 "Acessos conectados": registro, sinal de 30 s e nome do navegador. Sem a barreira do
@@ -398,6 +399,7 @@ export function createApp({
       appDoClienteDaLoja,
       formasDePagamento,
       instalacoesDosApps,
+      aberturasDoApp,
       conjuntosDeIcones,
       iconesComIa,
       aparenciaDaLoja,

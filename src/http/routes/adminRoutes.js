@@ -135,7 +135,7 @@ const NOMES_DOS_BLOCOS_DA_HOME = Object.freeze({ topo: 'Topo', meio: 'Meio', fim
 export function createAdminRoutes({
   manageCatalogoPadrao, sugestoesDosClientes, pedidosDeLoja, lojaNoAdmin, franquias, administradores, dadosDoAdmin,
   manageImplantationPipelines, jornadaDeEntrada = null, entregaDaLoja = null, appDoClienteDaLoja = null,
-  formasDePagamento = null, instalacoesDosApps = null, conjuntosDeIcones = null, iconesComIa = null, aparenciaDaLoja = null,
+  formasDePagamento = null, instalacoesDosApps = null, aberturasDoApp = null, conjuntosDeIcones = null, iconesComIa = null, aparenciaDaLoja = null,
   aparenciaDaHome = null, bannersNoAdmin = null, alertasDoAdmin = null, integradorDaLoja = null, sessoesWeb = null,
   bancoDeFotos = null, recursosDaLoja = null,
 }) {
@@ -316,6 +316,18 @@ export function createAdminRoutes({
     }));
     router.post('/instalacoes/atualizar', asyncHandler(async (_request, response) => {
       response.json({ data: await instalacoesDosApps.atualizar() });
+    }));
+  }
+
+  // ===== Aberturas do app usuario (cola do Thay B57-77, item 9) =====
+  // O total por loja (aberturas, clientes com conta e aparelhos iPhone e Android distintos) e, por
+  // loja, as aberturas de cada cliente. So leitura.
+  if (aberturasDoApp) {
+    router.get('/aberturas', asyncHandler(async (_request, response) => {
+      response.json({ data: await aberturasDoApp.totais() });
+    }));
+    router.get('/aberturas/:lojaId', asyncHandler(async (request, response) => {
+      response.json({ data: await aberturasDoApp.daLoja(request.params.lojaId) });
     }));
   }
 
