@@ -1,7 +1,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { AppError } from '../../domain/errors/AppError.js';
 import {
-  BLOCOS_COM_AJUSTES, BLOCOS_DA_HOME, ajustesDaHome, aparenciaDaHome, funcoesDoApp,
+  BLOCOS_COM_AJUSTES, BLOCOS_DA_HOME, DOCUMENTO_DA_GALERIA_DE_CARREGAMENTOS, ajustesDaHome, aparenciaDaHome, funcoesDoApp,
 } from '../../domain/loja/appDoCliente.js';
 import { ajustesFinais, conferirAjustes } from '../../domain/loja/variacoesDaHome.js';
 
@@ -53,6 +53,15 @@ export class AppDoClienteDaLoja {
       });
       const ajustesAntes = ajustesDaHome(atual.aparenciaHome);
       const home = entrada.aparenciaHome || {};
+      // Animacao de carregamento: so uma da galeria (ou null, o spinner).
+      const animacaoDoCarregamento = home.carregamento?.animacaoUrl;
+      if (animacaoDoCarregamento) {
+        const galeria = await transacao.get(this.firestore.doc(DOCUMENTO_DA_GALERIA_DE_CARREGAMENTOS));
+        const itens = Array.isArray(galeria.data()?.itens) ? galeria.data().itens : [];
+        if (!itens.some((item) => item?.animacaoUrl === animacaoDoCarregamento)) {
+          throw recusa('Escolha uma animação da galeria.', 'carregamento_fora_da_galeria');
+        }
+      }
       // Rodape e preposicao como antes; topo, meio e fim com a variacao, o modelo e os ajustes finais.
       Object.entries(home).forEach(([chave, valor]) => {
         if (BLOCOS_COM_AJUSTES.some((bloco) => chave === bloco || chave === `${bloco}Modelo` || chave === `${bloco}Ajustes`)) return;

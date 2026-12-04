@@ -5,6 +5,7 @@ import {
 } from '../../domain/loja/aparencias.js';
 import { blocoDaLoja, coresPadraoDe } from '../../domain/loja/primeiroAcesso.js';
 import { conferirAnimacao, conferirImagem, decodificar, gravarNoStorage } from './arquivosDaAparencia.js';
+import { DOCUMENTO_DA_GALERIA_DE_CARREGAMENTOS } from '../../domain/loja/appDoCliente.js';
 
 // Cola B56-24 (A2): animacao padrao da Abertura de todas as lojas. Leitura aberta na regra (o app
 // le antes do login); gravacao so pelo Core.
@@ -66,6 +67,28 @@ export class AparenciaDaLoja {
       nome: typeof data.nome === 'string' && data.nome ? data.nome : null,
       animacaoUrl: typeof data.animacaoUrl === 'string' && data.animacaoUrl ? data.animacaoUrl : null,
     };
+  }
+
+  // Cola do Thay (04/12), item 6: galeria de animações de carregamento (Lottie), a mesma para todas as
+  // lojas. Cada loja escolhe uma em aparenciaHome.carregamento.animacaoUrl; sem escolha, o spinner.
+  async galeriaDeCarregamentos() {
+    const documento = await this.firestore.doc(DOCUMENTO_DA_GALERIA_DE_CARREGAMENTOS).get();
+    const itens = documento.exists && Array.isArray(documento.data()?.itens) ? documento.data().itens : [];
+    return itens.filter((item) => item?.id && item?.animacaoUrl).map(({ id, nome, animacaoUrl }) => ({ id, nome: nome || 'animacao.json', animacaoUrl }));
+  }
+
+  async adicionarCarregamento({ conteudoBase64, tipoArquivo, nome } = {}, ator = {}) {
+    const arquivo = conferirAnimacao(decodificar(conteudoBase64), tipoArquivo);
+    const id = `carregamento_${this.agora()}`;
+    const url = await gravarNoStorage(this.bucket, `appMobile/aparenciaPadrao/carregamentos/${id}.json`, arquivo.conteudo, arquivo.contentType);
+    const item = { id, nome: String(nome || '').trim().slice(0, 120) || 'animacao.json', animacaoUrl: url };
+    const ref = this.firestore.doc(DOCUMENTO_DA_GALERIA_DE_CARREGAMENTOS);
+    await this.firestore.runTransaction(async (transacao) => {
+      const documento = await transacao.get(ref);
+      const itens = documento.exists && Array.isArray(documento.data()?.itens) ? documento.data().itens : [];
+      transacao.set(ref, { itens: [...itens, { ...item, criadoPor: ator.uid || null }], atualizadoEm: this.serverTimestamp() }, { merge: true });
+    });
+    return { item, galeria: await this.galeriaDeCarregamentos() };
   }
 
   // Cola B56-25 (item 7): cores com que as lojas novas nascem. As lojas que ja existem nao mudam.

@@ -15,6 +15,8 @@ export const appDoClienteSchema = z.object({
     preposicaoBusca: z.enum(PREPOSICOES_DA_BUSCA).optional(),
     // Cola do Thay B57-61: estilo da tela "Todas as categorias".
     todasCategorias: z.enum(ESTILOS_TODAS_CATEGORIAS).optional(),
+    // Cola do Thay (04/12), item 6: animacao de carregamento da galeria, ou null para o spinner.
+    carregamento: z.object({ animacaoUrl: z.string().url().startsWith('https://').max(1000).nullable() }).strict().optional(),
     // Cola B56-08 (B4.g): modelo (id em modelosAparencia ou null) e ajustes de cada bloco; as
     // faixas de cada ajuste sao conferidas no caso de uso (variacoesDaHome.js).
     ...Object.fromEntries(BLOCOS_COM_AJUSTES.flatMap((bloco) => [

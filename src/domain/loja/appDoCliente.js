@@ -27,6 +27,13 @@ export const PREPOSICAO_PADRAO = 'no';
 // hoje (padrao, tambem quando o campo nao existe); vidro, clara e degrade abrem a tela inteira em cards.
 export const ESTILOS_TODAS_CATEGORIAS = Object.freeze(['janela', 'vidro', 'clara', 'degrade']);
 export const ESTILO_TODAS_CATEGORIAS_PADRAO = 'janela';
+// Cola do Thay (04/12), item 6: animacao de carregamento da loja, escolhida na galeria do Admin
+// (aparenciaPadrao/carregamentos). Sem animacao (null ou campo ausente), o app usa o spinner de hoje.
+export const DOCUMENTO_DA_GALERIA_DE_CARREGAMENTOS = 'aparenciaPadrao/carregamentos';
+export function carregamentoDaHome(gravado) {
+  const url = gravado && typeof gravado === 'object' ? gravado.animacaoUrl : null;
+  return { animacaoUrl: typeof url === 'string' && url ? url : null };
+}
 
 // Item 2: formas de pagamento. cobradoEm: 'entrega' e presencial (na entrega ou na retirada).
 export const FORMAS_DE_PAGAMENTO = Object.freeze({
@@ -59,6 +66,7 @@ export function aparenciaDaHome(gravada) {
     ...blocos,
     preposicaoBusca: PREPOSICOES_DA_BUSCA.includes(valor.preposicaoBusca) ? valor.preposicaoBusca : PREPOSICAO_PADRAO,
     todasCategorias: ESTILOS_TODAS_CATEGORIAS.includes(valor.todasCategorias) ? valor.todasCategorias : ESTILO_TODAS_CATEGORIAS_PADRAO,
+    carregamento: carregamentoDaHome(valor.carregamento),
   };
 }
 

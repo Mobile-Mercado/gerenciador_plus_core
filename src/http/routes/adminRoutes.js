@@ -5,7 +5,7 @@ import { asyncHandler } from '../middlewares/asyncHandler.js';
 import { corpoDeImagem } from '../middlewares/corpoDeImagem.js';
 import { appDoClienteSchema, formasDePagamentoSchema } from './appDoClienteSchema.js';
 import {
-  afetadasSchema, alterarBannerSchema, animacaoPadraoSchema, coresPadraoSchema, alterarModeloSchema, alvoDoArquivoSchema, aparenciaDaLojaSchema, arquivoDaAparenciaSchema,
+  afetadasSchema, alterarBannerSchema, animacaoPadraoSchema, carregamentoDaGaleriaSchema, coresPadraoSchema, alterarModeloSchema, alvoDoArquivoSchema, aparenciaDaLojaSchema, arquivoDaAparenciaSchema,
   bannerParamsSchema, conjuntoDaLojaSchema, conjuntoNomeSchema, iconeComIaSchema, iconeDoConjuntoSchema, modelosConsultaSchema, novoBannerSchema,
   novoModeloSchema, padraoSchema, variacaoParamsSchema, voltarAoOriginalSchema,
 } from './aparenciaSchema.js';
@@ -885,6 +885,18 @@ export function createAdminRoutes({
     // janela de confirmacao ("vale para N lojas", "as M lojas com animacao propria").
     router.get('/aparencia-padrao-abertura', asyncHandler(async (_request, response) => {
       response.json({ data: await aparenciaDaLoja.padraoDaAbertura() });
+    }));
+
+    // Cola do Thay (04/12), item 6: galeria de animações de carregamento, a mesma para todas as lojas.
+    router.get('/galeria-carregamentos', asyncHandler(async (_request, response) => {
+      response.json({ data: await aparenciaDaLoja.galeriaDeCarregamentos() });
+    }));
+
+    router.post('/galeria-carregamentos', asyncHandler(async (request, response) => {
+      const entrada = carregamentoDaGaleriaSchema.parse(request.body);
+      const { item, galeria } = await aparenciaDaLoja.adicionarCarregamento(entrada, atorDe(request));
+      response.locals.auditoria = { acao: 'carregamento_na_galeria', nome: item.nome };
+      response.json({ data: galeria });
     }));
 
     // Cola B56-25 (item 7): cores com que as lojas novas nascem (loja = primaryColor, sistema =
