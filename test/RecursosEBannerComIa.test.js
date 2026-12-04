@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RECURSOS, RecursosDaLoja, primeiroDoMesSeguinte, situacaoDoRecurso } from '../src/application/loja/RecursosDaLoja.js';
-import { BannerComIa, PRECO_DA_GERACAO, layoutComLogo, pedidoDoBanner, precoDoProdutoNoApp } from '../src/application/loja/BannerComIa.js';
+import { BannerComIa, PRECO_DA_GERACAO, areaDoBanner, layoutComLogo, pedidoDoBanner, precoDoProdutoNoApp, temConteudoFora } from '../src/application/loja/BannerComIa.js';
 import { FirestoreEmMemoria } from './apoio/firestoreEmMemoria.js';
 
 // Recursos contratados e banners com IA (Thay, 03/12).
@@ -69,7 +69,7 @@ test('banner com IA: precos 1/2/3, pedido com o preco do cadastro e sem inventar
   // Revisao de 03/12: sem pedir fundo livre (virava faixa branca), fundo ate as bordas, posicao do produto.
   const principal = pedidoDoBanner({ modo: 'ajustar', tipo: 'principal' });
   assert.doesNotMatch(principal, /fundo livre/);
-  assert.match(principal, /continua até todas as bordas/);
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal' }), /continua até todas as bordas/);
   assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', produto: { nome: 'Café', preco: 18.9 }, posicao: 'direita' }), /produto à direita do banner/);
   assert.match(pedidoDoBanner({ modo: 'ajustar', tipo: 'principal', direcao: 'Layout desta opção: X.' }), /Layout desta opção: X\./);
 });
@@ -84,7 +84,7 @@ test('banner com IA: gera 3 opcoes, grava na galeria e lanca o uso do mes (custo
     return { ok: true, json: async () => ({ data: [1, 2, 3].map(() => ({ b64_json: Buffer.from('png').toString('base64') })), usage: { output_tokens: 1000 } }) };
   };
   const sharp = () => {
-    const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, toBuffer: async () => Buffer.from('jpg') };
+    const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, greyscale: () => cadeia, raw: () => cadeia, toBuffer: async (o) => (o?.resolveWithObject ? { data: Buffer.alloc(16), info: { width: 4, height: 4, channels: 1 } } : Buffer.from('jpg')) };
     return cadeia;
   };
   const ia = new BannerComIa({ apiKey: 'k', firestore: banco, bucket, fetcher, sharp, serverTimestamp: () => AGORA });
@@ -140,7 +140,7 @@ test('banner com IA: sem logo nao baixa a logo; referencia vai junto; melhorar u
     return { ok: true, json: async () => ({ data: [{ b64_json: Buffer.from('png').toString('base64') }], usage: { output_tokens: 10 } }) };
   };
   const sharp = () => {
-    const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, toBuffer: async () => Buffer.from('jpg') };
+    const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, greyscale: () => cadeia, raw: () => cadeia, toBuffer: async (o) => (o?.resolveWithObject ? { data: Buffer.alloc(16), info: { width: 4, height: 4, channels: 1 } } : Buffer.from('jpg')) };
     return cadeia;
   };
   const ia = new BannerComIa({ apiKey: 'k', firestore: banco, bucket, fetcher, sharp, serverTimestamp: () => AGORA });
@@ -170,7 +170,7 @@ test('banner com IA: com a logo para fundo escuro, as duas versoes vao para a IA
     if (opcoes.body instanceof FormData) enviadas.push(opcoes.body.getAll('image[]').length);
     return { ok: true, json: async () => ({ data: [{ b64_json: Buffer.from('png').toString('base64') }], usage: { output_tokens: 10 } }) };
   };
-  const sharp = () => { const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, toBuffer: async () => Buffer.from('jpg') }; return cadeia; };
+  const sharp = () => { const cadeia = { resize: () => cadeia, png: () => cadeia, jpeg: () => cadeia, composite: () => cadeia, greyscale: () => cadeia, raw: () => cadeia, toBuffer: async (o) => (o?.resolveWithObject ? { data: Buffer.alloc(16), info: { width: 4, height: 4, channels: 1 } } : Buffer.from('jpg')) }; return cadeia; };
   const ia = new BannerComIa({ apiKey: 'k', firestore: banco, bucket: { name: 'b', file: () => ({ save: async () => {} }) }, fetcher, sharp, serverTimestamp: () => AGORA });
   await ia.gerar('l1', { modo: 'criar', qualidade: 'low', tema: 'Natal' });
   assert.deepEqual(baixados, ['https://x/logo.png', 'https://x/escura.png']);
@@ -192,4 +192,31 @@ test('logo para fundo escuro: tipo de imagem proprio, no campo logoFundoEscuroUr
   const loja = banco.dados('estabelecimentos/l1');
   assert.match(loja.logoFundoEscuroUrl, /logoEscura_1\.webp/);
   assert.equal(loja.chatProfileImageUrl, 'https://x/logo.png');
+});
+
+// Thay, 03/12: a IA nunca entrega banner cortado. A IA recebe a area do banner e o Core so recorta quando
+// nada foi desenhado fora dela; senao, a imagem entra inteira. Falha com o codigo de antes: o Core recortava
+// 30% da altura do Principal (17% do popup) sem olhar o que havia ali.
+test('banner com IA: area do banner, faixas cinza no ajustar e no melhorar, e nada desenhado fora', () => {
+  assert.deepEqual(areaDoBanner('principal'), { largura: 1536, altura: 1024, x: 0, y: 157, w: 1536, h: 711 });
+  assert.deepEqual(areaDoBanner('popup'), { largura: 1024, altura: 1536, x: 0, y: 128, w: 1024, h: 1280 });
+  assert.match(pedidoDoBanner({ modo: 'criar', tipo: 'principal', tema: 'Natal' }), /de 157 px a 868 px de altura/);
+  assert.match(pedidoDoBanner({ modo: 'melhorar', tipo: 'principal' }), /faixas cinza lisas ficam fora do banner/);
+  assert.match(pedidoDoBanner({ modo: 'melhorar', tipo: 'principal' }), /redesenhe inteiro e menor, dentro da área/);
+  assert.match(pedidoDoBanner({ modo: 'ajustar', tipo: 'popup' }), /faixas cinza lisas/);
+  // Leitura em tons de cinza: 64 x 64, area de 16 a 48 de altura.
+  const area = { largura: 64, altura: 64, x: 0, y: 16, w: 64, h: 32 };
+  const imagem = (desenhar) => {
+    const data = Buffer.alloc(64 * 64, 128);
+    desenhar((x, y, v) => { data[y * 64 + x] = v; });
+    return { data, info: { width: 64, height: 64, channels: 1 } };
+  };
+  const listras = (y0, y1) => (pintar) => { for (let y = y0; y < y1; y += 1) for (let x = 0; x < 64; x += 1) pintar(x, y, (x + y) % 2 ? 255 : 0); };
+  assert.equal(temConteudoFora(imagem(listras(20, 40)), area), false);
+  assert.equal(temConteudoFora(imagem(listras(2, 12)), area), true);
+  assert.equal(temConteudoFora(imagem(listras(50, 60)), area), true);
+  // Borda da area (fora contra dentro) nao conta como desenho.
+  assert.equal(temConteudoFora(imagem((pintar) => { for (let y = 16; y < 48; y += 1) for (let x = 0; x < 64; x += 1) pintar(x, y, 255); }), area), false);
+  // Sem leitura, nao arrisca o recorte.
+  assert.equal(temConteudoFora({}, area), true);
 });
