@@ -45,7 +45,7 @@ test('padroes: loja sem nada gravado le os padroes do mockup aprovado', async ()
     imagemUrl: null, escurecer: 0, rodapeLigado: false, rodape: '', rodapeCor: '#7A8099',
   });
   assert.deepEqual(lida.abertura, {
-    tipo: 'imagem', animacaoUrl: null, cor: null, rodapeLigado: true, rodape: 'Powered by: Móbile', rodapeCor: '#FFFFFF', tempoMinimo: 0, tempoMaximo: 10,
+    tipo: 'imagem', animacaoUrl: null, cor: null, fundoTransparente: false, rodapeLigado: true, rodape: 'Powered by: Móbile', rodapeCor: '#FFFFFF', tempoMinimo: 0, tempoMaximo: 10,
     animacaoTelaInteira: false, animacaoTamanho: 100, animacaoHorizontal: 50, animacaoVertical: 50,
     imagemUrl: 'https://splash/antiga.webp', animacaoPropria: false,
   });
@@ -363,4 +363,10 @@ test('Abertura (Thay, 04/12): tempo máximo de 0 a 20 s, padrão 10 s', () => {
   assert.equal(blocoDaLoja('abertura', { abertura: { tempoMaximo: 15.5 } }).tempoMaximo, 15.5);
   assert.equal(blocoDaLoja('abertura', { abertura: { tempoMaximo: 21 } }).tempoMaximo, 10);
   assert.equal(blocoDaLoja('abertura', { abertura: { tempoMaximo: 0 } }).tempoMaximo, 0);
+});
+
+test('Abertura (Thay, 04/12): fundo transparente, padrão desligado', () => {
+  assert.equal(padroesDoBloco('abertura').fundoTransparente, false);
+  assert.equal(blocoDaLoja('abertura', { abertura: { fundoTransparente: true } }).fundoTransparente, true);
+  assert.equal(blocoDaLoja('abertura', { abertura: { fundoTransparente: 'sim' } }).fundoTransparente, false);
 });

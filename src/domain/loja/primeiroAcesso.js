@@ -40,6 +40,8 @@ export const BLOCOS_DA_JORNADA = Object.freeze({
     tipo: opcao(['imagem', 'animacao'], 'imagem'),
     animacaoUrl: arquivo(),
     cor: cor(null),
+    // Thay, 04/12: fundo transparente (a Abertura fica por cima do app que monta embaixo).
+    fundoTransparente: ligado(false),
     rodapeLigado: ligado(true),
     rodape: texto('Powered by: Móbile'),
     rodapeCor: cor('#FFFFFF'),
