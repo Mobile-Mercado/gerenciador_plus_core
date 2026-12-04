@@ -27,3 +27,34 @@ test('carrinho do cliente: so o da loja de quem chama, com os itens e a data mai
   assert.match(app, /'\/api\/loja\/clientes',\s+createFirebaseAuthMiddleware\(\{ required: true \}\),\s+sessaoWeb,/);
   assert.ok(readFileSync(new URL('../src/http/routes/clientesDaLojaRoutes.js', import.meta.url), 'utf8').includes("requirePermission('clients.view')"));
 });
+
+// Thay, 03/12: "Sem compra" na tela Clientes. Falha com o codigo de antes: so entrava quem tinha pedido.
+test('sem compra: cadastros do app da marca e quem tem carrinho na loja, sem quem ja comprou', async () => {
+  const banco = new FirestoreEmMemoria({
+    'estabelecimentos/zg': { name: 'ZG', whitelabelId: 'br.com.zero.grau' },
+    'estabelecimentos/zg/ResumoClientes/00': { clientes: { 'u-comprou': { userId: 'u-comprou', nome: 'Comprou' } } },
+    'Users/u-comprou': { name: 'Comprou', whitelabelId: 'br.com.zero.grau' },
+    'Users/u-marca': { name: 'Ana Cadastro', whitelabelId: 'br.com.zero.grau', email: 'ana@exemplo.com', provedoresDeLogin: ['google.com'] },
+    'Users/u-outra': { name: 'Outra Marca', whitelabelId: 'br.com.gsatacarejo' },
+    'Users/u-movel': { name: 'Bia Carrinho', phone: '27999990000' },
+    'Users/u-vazio': { name: 'Carrinho Vazio' },
+  });
+  const loja = banco.collection('estabelecimentos').doc('zg');
+  await banco.collection('Users').doc('u-movel').collection('ShoppingCart').doc('c1').set({ companyRef: loja, createdAt: new Date('2026-12-01T10:00:00Z') });
+  await banco.collection('Users').doc('u-movel').collection('ShoppingCart').doc('c1').collection('Items').doc('p1').set({ product: { name: 'Café' }, quantity: 1 });
+  await banco.collection('Users').doc('u-vazio').collection('ShoppingCart').doc('c2').set({ companyRef: loja });
+  let agora = 0;
+  const servico = new CarrinhoDoCliente({ firestore: banco, agora: () => agora });
+  const { clientes } = await servico.semCompra('zg');
+  assert.deepEqual(clientes.map((c) => c.userId).sort(), ['u-marca', 'u-movel']);
+  const ana = clientes.find((c) => c.userId === 'u-marca');
+  assert.equal(ana.nome, 'Ana Cadastro');
+  assert.deepEqual(ana.provedoresDeLogin, ['google.com']);
+  assert.equal(clientes.find((c) => c.userId === 'u-movel').carrinhoDesde, '2026-12-01T10:00:00.000Z');
+  // Guardada por 10 minutos.
+  await banco.collection('Users').doc('u-novo').set({ name: 'Novo', whitelabelId: 'br.com.zero.grau' });
+  assert.equal((await servico.semCompra('zg')).clientes.length, 2);
+  agora = 11 * 60 * 1000;
+  assert.equal((await servico.semCompra('zg')).clientes.length, 3);
+  assert.ok(readFileSync(new URL('../src/http/routes/clientesDaLojaRoutes.js', import.meta.url), 'utf8').includes("router.get('/sem-compra', requirePermission('clients.view')"));
+});
