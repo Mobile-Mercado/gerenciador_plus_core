@@ -45,6 +45,13 @@ export const BLOCOS_DA_JORNADA = Object.freeze({
     rodapeCor: cor('#FFFFFF'),
     // Padrao 0 (cola B57-03h, item 1; antes, 1,5 s): sem espera, salvo a loja que escolheu.
     tempoMinimo: numero(0, 6, 0.5, 0),
+    // Thay, 04/12: a animação ocupa a tela inteira (cobrindo, cortando as sobras) ou fica no tamanho
+    // (% dos 260 de hoje), alinhada em cima, no meio ou embaixo e à esquerda, no centro ou à direita.
+    // Na tela inteira, o alinhamento diz que parte da animação fica à vista.
+    animacaoTelaInteira: ligado(false),
+    animacaoTamanho: numero(50, 200, 1, 100),
+    animacaoVertical: opcao(['topo', 'centro', 'base'], 'centro'),
+    animacaoHorizontal: opcao(ALINHAMENTOS, 'centro'),
   }),
   boasVindas: Object.freeze({
     cor: cor(null),
