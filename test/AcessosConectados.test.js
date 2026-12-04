@@ -58,7 +58,14 @@ async function comServidor(usar, { publicadoEm = null, ...opcoes } = {}) {
     request.auth = request.headers['x-uid'] ? { uid: request.headers['x-uid'], email: 'ana@mobile.test', exp: 9999999999 } : undefined;
     next();
   });
-  app.use('/api/sessoes-web', createSessoesWebRoutes({ sessoesWeb, accountForRequest }));
+  const requirePermission = (permissao) => (request, _response, next) => {
+    if (request.auth?.uid === 'uid-funcionario' && permissao === 'admin_users.manage') {
+      next(Object.assign(new Error('sem permissao'), { statusCode: 403, code: 'forbidden' }));
+      return;
+    }
+    next();
+  };
+  app.use('/api/sessoes-web', createSessoesWebRoutes({ sessoesWeb, accountForRequest, requirePermission }));
   app.get(
     '/api/coupons',
     createSessaoWebGuard({ accountForRequest, sessoesWeb, publicadoEm, clock: () => clock.agora().getTime() }),
@@ -286,7 +293,7 @@ test('5.10: o BFF de dados nunca le nem grava SessoesWeb nem IpsNomeados; rotas 
   const policy = new ManagerDataAccessPolicy({ firestore: new FirestoreEmMemoria({}) });
   const actor = { uid: 'uid-dono', establishmentId: 'loja-1', hasEstablishment: true };
   const negado = (erro) => erro.statusCode === 403;
-  for (const colecao of ['SessoesWeb', 'IpsNomeados']) {
+  for (const colecao of ['SessoesWeb', 'IpsNomeados', 'AparelhosDoUsuario']) {
     // eslint-disable-next-line no-await-in-loop
     await assert.rejects(policy.assertRead({ actor, target: { kind: 'collection', path: `estabelecimentos/loja-1/${colecao}` } }), negado);
     // eslint-disable-next-line no-await-in-loop
@@ -302,4 +309,51 @@ test('5.10: o BFF de dados nunca le nem grava SessoesWeb nem IpsNomeados; rotas 
   const admin = app.slice(app.indexOf("'/api/admin',"), app.indexOf('app.use(notFoundHandler)'));
   assert.ok(admin.includes('sessoesWeb,'));
   assert.ok(!admin.includes('sessaoWeb,'));
+});
+
+// Aparelhos por usuario (mockup "Aparelhos por usuário" aprovado, 03/12). Falham com o codigo de antes: todo
+// navegador novo entrava direto e nao havia as rotas do dono.
+test('Aparelhos: o segundo navegador do mesmo usuario aguarda; o dono libera, desconecta e permite varios', async () => {
+  await comServidor(async ({ chamar }) => {
+    const primeiro = (await chamar('/api/sessoes-web/registrar', { metodo: 'POST', uid: 'uid-ana', corpo: {} })).corpo.data;
+    assert.equal(primeiro.liberacao, 'liberada');
+    const segundo = (await chamar('/api/sessoes-web/registrar', { metodo: 'POST', uid: 'uid-ana', corpo: {}, ip: IP_CASA })).corpo.data;
+    assert.equal(segundo.liberacao, 'aguardando');
+    assert.equal((await chamar('/api/sessoes-web/registrar', { metodo: 'POST', uid: 'uid-bia', corpo: {} })).corpo.data.liberacao, 'liberada');
+    const barrado = await chamar('/api/coupons', { uid: 'uid-ana', sessao: segundo.sessaoId, ip: IP_CASA });
+    assert.equal(barrado.status, 403);
+    assert.equal(barrado.corpo.error?.code ?? barrado.corpo.code, 'aparelho_aguardando');
+    assert.equal((await chamar('/api/sessoes-web/sinal', { metodo: 'POST', uid: 'uid-ana', sessao: segundo.sessaoId, ip: IP_CASA })).corpo.data.liberacao, 'aguardando');
+
+    const lista = (await chamar('/api/sessoes-web/aparelhos', { uid: 'uid-dono' })).corpo.data;
+    assert.equal(lista.aparelhos['uid-ana'].length, 2);
+    assert.equal(lista.aparelhos['uid-ana'][1].liberacao, 'aguardando');
+    assert.equal(lista.variosAparelhos['uid-ana'], false);
+
+    assert.equal((await chamar('/api/sessoes-web/aparelhos/liberar', { metodo: 'POST', uid: 'uid-funcionario', corpo: { sessaoId: segundo.sessaoId } })).status, 403);
+    assert.equal((await chamar('/api/sessoes-web/aparelhos/liberar', { metodo: 'POST', uid: 'uid-dono', corpo: { sessaoId: segundo.sessaoId } })).status, 200);
+    assert.equal((await chamar('/api/coupons', { uid: 'uid-ana', sessao: segundo.sessaoId, ip: IP_CASA })).status, 200);
+
+    assert.equal((await chamar('/api/sessoes-web/aparelhos/desconectar', { metodo: 'POST', uid: 'uid-dono', corpo: { sessaoId: primeiro.sessaoId } })).status, 200);
+    assert.equal((await chamar('/api/coupons', { uid: 'uid-ana', sessao: primeiro.sessaoId })).status, 401);
+
+    await chamar('/api/sessoes-web/aparelhos/permitir', { metodo: 'POST', uid: 'uid-dono', corpo: { uid: 'uid-ana', permitir: true } });
+    assert.equal((await chamar('/api/sessoes-web/registrar', { metodo: 'POST', uid: 'uid-ana', corpo: {} })).corpo.data.liberacao, 'liberada');
+  });
+});
+
+test('Aparelhos: virada sem bloquear ninguem; quem ja usa dois navegadores fica com a permissao ligada', async () => {
+  const antiga = (uid) => ({ uid, ultimoUso: new Date(INICIO.getTime() - 3_600_000), encerradaEm: null, navegador: 'Chrome' });
+  const { sessoesWeb } = montar({
+    dados: {
+      'estabelecimentos/loja-1/SessoesWeb/00000000-0000-4000-8000-0000000000a1': antiga('uid-fe'),
+      'estabelecimentos/loja-1/SessoesWeb/00000000-0000-4000-8000-0000000000a2': antiga('uid-fe'),
+      'estabelecimentos/loja-1/SessoesWeb/00000000-0000-4000-8000-0000000000b1': antiga('uid-jo'),
+    },
+  });
+  assert.equal(await sessoesWeb.situacao({ lojaId: 'loja-1', sessaoId: '00000000-0000-4000-8000-0000000000a1' }), 'ativa');
+  assert.equal((await sessoesWeb.registrar({ lojaId: 'loja-1', uid: 'uid-fe', userAgent: CHROME_11 })).liberacao, 'liberada');
+  assert.equal((await sessoesWeb.registrar({ lojaId: 'loja-1', uid: 'uid-jo', userAgent: CHROME_11 })).liberacao, 'aguardando');
+  const { variosAparelhos } = await sessoesWeb.aparelhosDaLoja({ lojaId: 'loja-1' });
+  assert.deepEqual(variosAparelhos, { 'uid-fe': true, 'uid-jo': false });
 });

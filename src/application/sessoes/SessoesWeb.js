@@ -21,6 +21,41 @@ const FORMATO_DO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const FORMATO_DO_RETRATO = /^[0-9a-f]{64}$/i;
 const NOME_MAXIMO = 40;
 
+// Aparelhos por usuario (mockup "Aparelhos por usuário" aprovado em 03/12; plano confirmado pelo Thay):
+// o primeiro navegador de cada usuario na loja entra liberado; os seguintes entram "aguardando", a nao
+// ser que o usuario tenha "Permitir mais de um aparelho". O dono libera, recusa ou desconecta em
+// Usuarios e permissoes. Virada: sessao sem o campo liberacao (as de antes) conta como liberada, e o
+// usuario que ja tem mais de um navegador liberado ganha a permissao ligada. So no Gerenciador Web.
+export const LIBERADA = 'liberada';
+export const AGUARDANDO = 'aguardando';
+export const MOTIVO_RECUSADO = 'recusado';
+export const MOTIVO_DESCONECTADO = 'desconectado_pelo_dono';
+const liberacaoDe = (sessao) => sessao?.liberacao || LIBERADA;
+
+export function aparelhoAguardando() {
+  return new AppError('Aparelho aguardando liberação. Peça ao responsável da loja para liberar.', { statusCode: 403, code: 'aparelho_aguardando' });
+}
+
+// Cidade aproximada pelo IP (Thay, 03/12): servico gratuito, so na primeira entrada do navegador. Falhou
+// ou demorou, segue sem cidade.
+export function criarCidadeDoIp({ fetcher = globalThis.fetch, tempoMaximoMs = 2500 } = {}) {
+  return async (ip) => {
+    if (!ip || !fetcher || /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|fc|fd)/i.test(ip)) return null;
+    const controle = typeof AbortController === 'function' ? new AbortController() : null;
+    const prazo = setTimeout(() => controle?.abort(), tempoMaximoMs);
+    try {
+      const resposta = await fetcher(`https://ipwho.is/${encodeURIComponent(ip)}?fields=success,city,region_code`, { signal: controle?.signal });
+      const dados = await resposta.json();
+      if (!dados?.success || !dados.city) return null;
+      return [dados.city, dados.region_code].filter(Boolean).join(', ').slice(0, 80);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(prazo);
+    }
+  };
+}
+
 export function sessaoEncerrada() {
   return new AppError('Este acesso foi encerrado. Entre novamente.', { statusCode: 401, code: 'sessao_encerrada' });
 }
@@ -74,8 +109,9 @@ function emIso(valor) {
 }
 
 export class SessoesWeb {
-  constructor({ repositorio, clock = () => new Date(), novoId = () => randomUUID() }) {
+  constructor({ repositorio, clock = () => new Date(), novoId = () => randomUUID(), cidadeDoIp = async () => null }) {
     this.repositorio = repositorio;
+    this.cidadeDoIp = cidadeDoIp;
     this.clock = clock;
     this.novoId = novoId;
     this.guardadas = new Map();
@@ -103,21 +139,40 @@ export class SessoesWeb {
       ip: typeof ip === 'string' && ip.trim() ? ip.trim().slice(0, 64) : null,
     };
     const guardado = nomeDoNavegador(nome);
-    const resposta = (id, dado) => ({ sessaoId: id, nome: dado || null, nomeAutomatico: nomeAutomatico(dados) });
+    const resposta = (id, dado, liberacao) => ({ sessaoId: id, nome: dado || null, nomeAutomatico: nomeAutomatico(dados), liberacao });
     if (idValido(sessaoId)) {
       const atual = await this.repositorio.ler({ lojaId: loja, sessaoId });
       if (atual && !atual.encerradaEm) {
         const campos = atual.nome || !guardado ? dados : { ...dados, nome: guardado };
         await this.repositorio.atualizar({ lojaId: loja, sessaoId, campos });
-        return resposta(sessaoId, atual.nome || guardado);
+        return resposta(sessaoId, atual.nome || guardado, liberacaoDe(atual));
       }
     }
+    const liberacao = await this.liberacaoDoNovo(loja, uid);
+    const cidade = await this.cidadeDoIp(dados.ip).catch(() => null);
     const novo = this.novoId();
-    await this.repositorio.criar({ lojaId: loja, sessaoId: novo, dados: { ...dados, nome: guardado } });
-    return resposta(novo, guardado);
+    await this.repositorio.criar({ lojaId: loja, sessaoId: novo, dados: { ...dados, nome: guardado, liberacao, cidade: cidade || null } });
+    return resposta(novo, guardado, liberacao);
   }
 
-  // 'ativa' ou 'encerrada' (sessao apagada pela limpeza de 7 dias conta como encerrada).
+  // Navegador novo: liberado se o usuario ainda nao tem nenhum liberado, ou se pode ter mais de um.
+  async liberacaoDoNovo(loja, uid) {
+    if (!uid) return LIBERADA;
+    const limite = this.clock().getTime() - DIAS_SEM_USO * 86_400_000;
+    const doUsuario = (await this.repositorio.listarAtivas({ lojaId: loja }))
+      .filter((sessao) => sessao.uid === uid && (emData(sessao.ultimoUso)?.getTime() ?? 0) >= limite);
+    const liberadas = doUsuario.filter((sessao) => liberacaoDe(sessao) === LIBERADA);
+    if (!liberadas.length) return LIBERADA;
+    let permissao = await this.repositorio.lerPermissao({ lojaId: loja, uid });
+    if (!permissao) {
+      // Virada: quem ja usa mais de um navegador continua podendo.
+      permissao = { variosAparelhos: liberadas.length > 1, origem: 'virada' };
+      await this.repositorio.gravarPermissao({ lojaId: loja, uid, dados: permissao });
+    }
+    return permissao.variosAparelhos ? LIBERADA : AGUARDANDO;
+  }
+
+  // 'ativa', 'aguardando' ou 'encerrada' (sessao apagada pela limpeza de 7 dias conta como encerrada).
   async situacao({ lojaId, sessaoId }) {
     if (!idValido(sessaoId)) return 'encerrada';
     const chave = `${lojaId}/${sessaoId}`;
@@ -125,7 +180,8 @@ export class SessoesWeb {
     const guardada = this.guardadas.get(chave);
     if (guardada && guardada.ate > agora) return guardada.situacao;
     const sessao = await this.repositorio.ler({ lojaId, sessaoId });
-    const situacao = sessao && !sessao.encerradaEm ? 'ativa' : 'encerrada';
+    let situacao = sessao && !sessao.encerradaEm ? 'ativa' : 'encerrada';
+    if (situacao === 'ativa' && liberacaoDe(sessao) === AGUARDANDO) situacao = AGUARDANDO;
     if (this.guardadas.size > 5000) this.guardadas.clear();
     this.guardadas.set(chave, { situacao, ate: agora + GUARDA_DA_SITUACAO_MS });
     return situacao;
@@ -146,7 +202,8 @@ export class SessoesWeb {
     if (!ultimo || agora - ultimo >= ULTIMO_USO_A_CADA_MS || (ipNovo && ipNovo !== sessao.ip)) {
       await this.repositorio.atualizar({ lojaId: loja, sessaoId, campos: { ultimoUso: agora, ...(ipNovo ? { ip: ipNovo } : {}) } });
     }
-    return { ativa: true };
+    // A tela "aguardando liberacao" pergunta por aqui e abre o painel quando o dono liberar.
+    return { ativa: true, liberacao: liberacaoDe(sessao) };
   }
 
   // "Nome deste computador", pela propria loja, so na sessao ativa do proprio navegador. Cola B57-18l,
@@ -160,6 +217,70 @@ export class SessoesWeb {
     if (!sessao || sessao.encerradaEm) throw sessaoEncerrada();
     await this.repositorio.atualizar({ lojaId: loja, sessaoId, campos: { nome: texto } });
     return { sessaoId, nome: texto };
+  }
+
+  // ===== Dono da loja: aparelhos por usuario (Usuarios e permissoes) =====
+
+  // Navegadores em uso (nao encerrados, com uso nos ultimos 7 dias) agrupados por uid, e quem pode
+  // ter mais de um aparelho.
+  async aparelhosDaLoja({ lojaId }) {
+    const loja = lojaValida(lojaId);
+    const [sessoes, permissoes] = await Promise.all([
+      this.repositorio.listarAtivas({ lojaId: loja }),
+      this.repositorio.listarPermissoes({ lojaId: loja }),
+    ]);
+    const limite = this.clock().getTime() - DIAS_SEM_USO * 86_400_000;
+    const porUid = {};
+    sessoes
+      .filter((sessao) => sessao.uid && (emData(sessao.ultimoUso)?.getTime() ?? 0) >= limite)
+      .forEach((sessao) => {
+        (porUid[sessao.uid] ||= []).push({
+          sessaoId: sessao.sessaoId,
+          nome: sessao.nome || null,
+          nomeAutomatico: nomeAutomatico(sessao),
+          navegador: sessao.navegador || 'Navegador',
+          sistema: sessao.sistema || null,
+          cidade: sessao.cidade || null,
+          ultimoUso: emIso(sessao.ultimoUso),
+          liberacao: liberacaoDe(sessao),
+        });
+      });
+    Object.values(porUid).forEach((lista) => lista.sort((a, b) => (a.liberacao === AGUARDANDO ? 1 : 0) - (b.liberacao === AGUARDANDO ? 1 : 0)
+      || String(b.ultimoUso).localeCompare(String(a.ultimoUso))));
+    const variosAparelhos = Object.fromEntries(permissoes.map((item) => [item.uid, Boolean(item.variosAparelhos)]));
+    return { aparelhos: porUid, variosAparelhos };
+  }
+
+  async sessaoDaLoja(loja, sessaoId) {
+    const sessao = idValido(sessaoId) ? await this.repositorio.ler({ lojaId: loja, sessaoId }) : null;
+    if (!sessao || sessao.encerradaEm) throw new AppError('Aparelho não encontrado.', { statusCode: 404, code: 'sessao_nao_encontrada' });
+    return sessao;
+  }
+
+  async liberar({ lojaId, sessaoId, porUid }) {
+    const loja = lojaValida(lojaId);
+    await this.sessaoDaLoja(loja, sessaoId);
+    await this.repositorio.atualizar({ lojaId: loja, sessaoId, campos: { liberacao: LIBERADA, liberadaPor: porUid || null, liberadaEm: this.clock() } });
+    this.esquecer(loja, sessaoId);
+    return { sessaoId, liberacao: LIBERADA };
+  }
+
+  // Recusar e Desconectar encerram o navegador: ele volta ao login e, se entrar de novo, aguarda liberacao.
+  async desligar({ lojaId, sessaoId, porUid, motivo }) {
+    const loja = lojaValida(lojaId);
+    await this.sessaoDaLoja(loja, sessaoId);
+    await this.repositorio.encerrar({ lojaId: loja, sessaoIds: [sessaoId], adminUid: porUid || null, motivo });
+    this.esquecer(loja, sessaoId);
+    return { sessaoId, encerrada: true };
+  }
+
+  async permitirVariosAparelhos({ lojaId, uid, permitir, porUid }) {
+    const loja = lojaValida(lojaId);
+    if (typeof uid !== 'string' || !uid || uid.length > 128 || uid.includes('/')) {
+      throw new AppError('Usuário inválido.', { statusCode: 400, code: 'usuario_invalido' });
+    }
+    await this.repositorio.gravarPermissao({ lojaId: loja, uid, dados: { variosAparelhos: Boolean(permitir), origem: 'dono', porUid: porUid || null } });
+    return { uid, variosAparelhos: Boolean(permitir) };
   }
 
   // ===== Admin da plataforma =====
