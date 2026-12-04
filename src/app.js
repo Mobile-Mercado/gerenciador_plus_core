@@ -20,6 +20,7 @@ import { createEntregadoresDaLojaRoutes } from './http/routes/entregadoresDaLoja
 import { createMotivosDaSeparacaoRoutes } from './http/routes/motivosDaSeparacaoRoutes.js';
 import { createCadastroRoutes } from './http/routes/cadastroRoutes.js';
 import { createCatalogoRoutes } from './http/routes/catalogoRoutes.js';
+import { createClientesDaLojaRoutes } from './http/routes/clientesDaLojaRoutes.js';
 import { createCouponRoutes } from './http/routes/couponRoutes.js';
 import { createDataRoutes } from './http/routes/dataRoutes.js';
 import { createDeliveryRoutes } from './http/routes/deliveryRoutes.js';
@@ -59,6 +60,7 @@ export function createApp({
   accessRepository,
   manageCatalogoPadrao,
   catalogoDaLoja,
+  carrinhoDoCliente = null,
   platformAdminRepository,
   adminAuditMiddleware,
   sugestoesDosClientes,
@@ -267,6 +269,15 @@ export function createApp({
     sessaoWeb,
     createCatalogoRoutes({ catalogoDaLoja, requirePermission, accountForRequest }),
   );
+  // Tela Clientes (03/12): o carrinho do cliente na gaveta, so pelo Core.
+  if (carrinhoDoCliente) {
+    app.use(
+      '/api/loja/clientes',
+      createFirebaseAuthMiddleware({ required: true }),
+      sessaoWeb,
+      createClientesDaLojaRoutes({ carrinhoDoCliente, requirePermission, accountForRequest }),
+    );
+  }
   // Banners da loja: imagem recortada pelo painel, documento gravado com image.size em decimal.
   app.use(
     '/api/loja/banners',

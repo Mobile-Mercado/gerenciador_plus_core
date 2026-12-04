@@ -62,6 +62,7 @@ import { ProdutosForaDoApp } from './application/produtos/ProdutosForaDoApp.js';
 import { FirestoreProdutosForaDoAppRepository } from './infra/firebase/FirestoreProdutosForaDoAppRepository.js';
 import { FirestoreIntegradorDaLojaRepository } from './infra/firebase/FirestoreIntegradorDaLojaRepository.js';
 import { IntegradorDaLoja } from './application/admin/IntegradorDaLoja.js';
+import { CarrinhoDoCliente } from './application/loja/CarrinhoDoCliente.js';
 import { SessoesWeb, criarCidadeDoIp } from './application/sessoes/SessoesWeb.js';
 import { FirestoreSessoesWebRepository } from './infra/firebase/FirestoreSessoesWebRepository.js';
 import { RetornoDav } from './application/retornoDav/RetornoDav.js';
@@ -202,6 +203,7 @@ const app = createApp({
   }),
   manageCatalogoPadrao,
   catalogoDaLoja,
+  carrinhoDoCliente: new CarrinhoDoCliente({ firestore }),
   platformAdminRepository,
   adminAuditMiddleware: createAdminAuditMiddleware({ firestore }),
   sugestoesDosClientes: new SugestoesDosClientes({ firestore }),
