@@ -45,6 +45,8 @@ const gerarComIaSchema = z.object({
   bannerId: z.string().min(1).max(120).regex(/^[^/]+$/).optional(),
 }).strict();
 const usarDaGaleriaSchema = z.object({ tipo: z.enum(['principal', 'popup']), inicio: z.string().min(1).max(40), fim: z.string().min(1).max(40) }).strict();
+// Janela "Editar banner" (mockup aprovado em 03/12): a opcao da IA troca a imagem do banner aberto.
+const substituirSchema = z.object({ substituir: z.string().min(1).max(128).regex(/^[^/]+$/) }).strict();
 const atorDaLoja = (request) => ({ uid: request.auth?.uid || null, email: request.auth?.email || null, nome: request.auth?.name || null });
 
 export function createBannersDaLojaRoutes({ bannersDaLoja, bannersPorTipo = null, bannerComIa = null, recursosDaLoja = null, requirePermission, accountForRequest }) {
@@ -84,6 +86,14 @@ export function createBannersDaLojaRoutes({ bannersDaLoja, bannersPorTipo = null
     if (bannersPorTipo) {
       router.post('/galeria/:bannerId/usar', requirePermission('settings.edit'), asyncHandler(async (request, response) => {
         const { bannerId } = idSchema.parse(request.params);
+        if (request.body?.substituir !== undefined) {
+          const { substituir } = substituirSchema.parse(request.body);
+          const { establishmentId } = await accountForRequest(request);
+          const { conteudo } = await bannerComIa.imagemDaGaleria(establishmentId, bannerId);
+          const resultado = await bannersPorTipo.trocarImagem(establishmentId, substituir, conteudo, 'image/jpeg');
+          response.json({ data: resultado.banner });
+          return;
+        }
         const { tipo, inicio, fim } = usarDaGaleriaSchema.parse(request.body || {});
         const { establishmentId } = await accountForRequest(request);
         if (tipo === 'popup' && recursosDaLoja) await recursosDaLoja.exigir(establishmentId, 'popup');
