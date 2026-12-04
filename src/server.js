@@ -75,6 +75,7 @@ import { BrasilApiCnpj } from './infra/cnpj/BrasilApiCnpj.js';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { InstalacoesDosApps } from './application/admin/InstalacoesDosApps.js';
 import { MaisVendidosDaLoja } from './application/app/MaisVendidosDaLoja.js';
+import { AberturasDoApp } from './application/app/AberturasDoApp.js';
 import { AlertasDoAdmin } from './application/admin/AlertasDoAdmin.js';
 import { conferenciasDoChecklist } from './application/admin/ConferenciasDoChecklist.js';
 import { criarFontesDeInstalacoes } from './infra/relatorios/fontesDeInstalacoes.js';
@@ -210,6 +211,8 @@ const app = createApp({
   // Tela Instalacoes do Admin: leitura dos Stats/instalacoesApp e o "Atualizar agora".
   // Cola B57-03c, item 5: mais vendidos da loja nos ultimos 30 dias, para o app usuario.
   maisVendidosDaLoja: new MaisVendidosDaLoja({ firestore }),
+  // Cola B57-77, item 9: aberturas do app usuario (registro e totais por loja, cliente e aparelho).
+  aberturasDoApp: new AberturasDoApp({ firestore, FieldValue }),
   // Cola 65, item 3.5: historico do produto, lido do Log das acoes da equipe (AcoesEquipe).
   // Cola 65, item 4.11: "Trocar o computador do integrador" pelo Admin da plataforma.
   integradorDaLoja: new IntegradorDaLoja({ repositorio: new FirestoreIntegradorDaLojaRepository({ firestore }) }),
