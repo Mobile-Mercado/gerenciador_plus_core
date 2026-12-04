@@ -46,7 +46,7 @@ test('padroes: loja sem nada gravado le os padroes do mockup aprovado', async ()
   });
   assert.deepEqual(lida.abertura, {
     tipo: 'imagem', animacaoUrl: null, cor: null, rodapeLigado: true, rodape: 'Powered by: Móbile', rodapeCor: '#FFFFFF', tempoMinimo: 0,
-    animacaoTelaInteira: false, animacaoTamanho: 100, animacaoVertical: 'centro', animacaoHorizontal: 'centro',
+    animacaoTelaInteira: false, animacaoTamanho: 100, animacaoHorizontal: 50, animacaoVertical: 50,
     imagemUrl: 'https://splash/antiga.webp', animacaoPropria: false,
   });
   assert.deepEqual(lida.boasVindas, {
@@ -347,13 +347,13 @@ test('galeria de carregamentos: Lottie entra na galeria; a loja escolhe uma da g
   assert.deepEqual(aparenciaDaHome({}).carregamento, { animacaoUrl: null });
 });
 
-test('Abertura (Thay, 04/12): tela inteira, tamanho e alinhamento da animação, com padrão e faixa', () => {
+test('Abertura (Thay, 04/12): tela inteira, tamanho e posição da animação por deslizante, com padrão e faixa', () => {
   assert.deepEqual(
-    ['animacaoTelaInteira', 'animacaoTamanho', 'animacaoVertical', 'animacaoHorizontal'].map((campo) => padroesDoBloco('abertura')[campo]),
-    [false, 100, 'centro', 'centro'],
+    ['animacaoTelaInteira', 'animacaoTamanho', 'animacaoHorizontal', 'animacaoVertical'].map((campo) => padroesDoBloco('abertura')[campo]),
+    [false, 100, 50, 50],
   );
-  const lido = blocoDaLoja('abertura', { abertura: { animacaoTelaInteira: true, animacaoTamanho: 150, animacaoVertical: 'base', animacaoHorizontal: 'direita' } });
-  assert.deepEqual([lido.animacaoTelaInteira, lido.animacaoTamanho, lido.animacaoVertical, lido.animacaoHorizontal], [true, 150, 'base', 'direita']);
-  const fora = blocoDaLoja('abertura', { abertura: { animacaoTamanho: 300, animacaoVertical: 'lado' } });
-  assert.deepEqual([fora.animacaoTamanho, fora.animacaoVertical], [100, 'centro']);
+  const lido = blocoDaLoja('abertura', { abertura: { animacaoTelaInteira: true, animacaoTamanho: 150, animacaoHorizontal: 0, animacaoVertical: 100 } });
+  assert.deepEqual([lido.animacaoTelaInteira, lido.animacaoTamanho, lido.animacaoHorizontal, lido.animacaoVertical], [true, 150, 0, 100]);
+  const fora = blocoDaLoja('abertura', { abertura: { animacaoTamanho: 300, animacaoVertical: 'base', animacaoHorizontal: 120 } });
+  assert.deepEqual([fora.animacaoTamanho, fora.animacaoVertical, fora.animacaoHorizontal], [100, 50, 50]);
 });
