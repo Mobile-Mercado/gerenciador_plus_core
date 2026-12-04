@@ -18,6 +18,58 @@ export const MEDIDAS_DO_BANNER = Object.freeze({
   principal: Object.freeze({ largura: 1080, altura: 500, pedido: '1536x1024' }),
   popup: Object.freeze({ largura: 800, altura: 1000, pedido: '1024x1536' }),
 });
+
+// Thay, 03/12: a IA nunca entrega banner cortado. A IA so gera nas medidas de `pedido`; a area do banner
+// e a parte da imagem dela que cabe na medida sem distorcer. A IA recebe essa area marcada e, na entrega,
+// o Core so recorta se nada foi desenhado fora dela; senao, a imagem entra inteira (naMedida).
+export function areaDoBanner(tipo) {
+  const medida = MEDIDAS_DO_BANNER[tipo];
+  const [largura, altura] = medida.pedido.split('x').map(Number);
+  const proporcao = medida.largura / medida.altura;
+  if (largura / altura < proporcao) {
+    const h = Math.round(largura / proporcao);
+    return { largura, altura, x: 0, y: Math.round((altura - h) / 2), w: largura, h };
+  }
+  const w = Math.round(altura * proporcao);
+  return { largura, altura, x: Math.round((largura - w) / 2), y: 0, w, h: altura };
+}
+// Faixas de fora da area na imagem enviada a IA (ajustar e melhorar).
+export const COR_DE_FORA = '#808080';
+// Conteudo fora da area: um bloco de 16 x 16 (na metade da medida) com mais de 6% de pontos de contraste
+// forte. Texto, preco, produto e logo passam disso; fundo liso, degrade e fundo desfocado, nao.
+const CONTRASTE_FORTE = 48;
+const PARTE_DO_BLOCO = 0.06;
+const BLOCO = 16;
+
+export function temConteudoFora({ data, info }, area) {
+  if (!data || !info?.width || !info?.height) return true;
+  const { width, height, channels = 1 } = info;
+  const y0 = Math.round((area.y / area.altura) * height);
+  const y1 = Math.round(((area.y + area.h) / area.altura) * height);
+  const x0 = Math.round((area.x / area.largura) * width);
+  const x1 = Math.round(((area.x + area.w) / area.largura) * width);
+  const fora = (x, y) => y < y0 || y >= y1 || x < x0 || x >= x1;
+  const ponto = (x, y) => data[(y * width + x) * channels];
+  for (let by = 0; by < height; by += BLOCO) {
+    for (let bx = 0; bx < width; bx += BLOCO) {
+      let contados = 0;
+      let fortes = 0;
+      for (let y = by; y < Math.min(by + BLOCO, height - 1); y += 1) {
+        for (let x = bx; x < Math.min(bx + BLOCO, width - 1); x += 1) {
+          if (!fora(x, y)) continue;
+          contados += 1;
+          // So entre pontos de fora: a linha da borda da area (fora contra dentro) nao conta.
+          const p = ponto(x, y);
+          const dx = fora(x + 1, y) ? Math.abs(ponto(x + 1, y) - p) : 0;
+          const dy = fora(x, y + 1) ? Math.abs(ponto(x, y + 1) - p) : 0;
+          if (dx + dy > CONTRASTE_FORTE) fortes += 1;
+        }
+      }
+      if (contados >= 32 && fortes / contados > PARTE_DO_BLOCO) return true;
+    }
+  }
+  return false;
+}
 const OPCOES = 3;
 const ROTULO_DA_QUALIDADE = Object.freeze({ low: 'Simples', medium: 'Normal', high: 'Aperfeiçoado' });
 
@@ -89,23 +141,34 @@ export function layoutComLogo({ logo = 'cantoDireito', posicao = 'centro', comPr
 }
 
 export function pedidoDoBanner({ modo, tipo, detalhes = '', produto = null, tema = '', comLogo = false, posicao = 'centro', direcao = '', logo = 'cantoDireito', comReferencia = false, comLogoEscura = false }) {
-  // O Principal sai da IA em 1536 x 1024 e e cortado em 1080 x 500 (sobe e desce): o conteudo fica na
-  // faixa central, e o fundo continua ate as bordas, sem branco (antes ficavam faixas brancas no banner).
-  const formato = tipo === 'popup'
-    ? 'Formato vertical de popup (proporção 4:5), com todo o conteúdo dentro do quadro.'
-    : 'Formato horizontal largo (proporção 1080 x 500). Textos, produtos e logos numa faixa central horizontal, porque o topo e a base serão cortados. O fundo da arte continua até todas as bordas da imagem: nada de margens, faixas ou áreas brancas ou vazias.';
+  // Thay, 03/12: a IA recebe a area exata do banner. No ajustar e no melhorar, a imagem enviada ja vem com
+  // as faixas de fora em cinza liso (BannerComIa.naArea); no criar e no completar, a area vai em pixels.
+  const area = areaDoBanner(tipo);
+  const emPixels = area.y
+    ? `de ${area.y} px a ${area.y + area.h} px de altura, em toda a largura`
+    : `de ${area.x} px a ${area.x + area.w} px de largura, em toda a altura`;
+  const comFaixas = modo === 'ajustar' || modo === 'melhorar';
+  const formato = [
+    tipo === 'popup' ? 'Formato vertical de popup (proporção 4:5).' : 'Formato horizontal largo (proporção 1080 x 500).',
+    comFaixas
+      ? 'Na imagem enviada, as faixas cinza lisas ficam fora do banner: deixe-as cinza lisas, sem nada desenhado. Desenhe tudo só na área entre elas, com o fundo da arte até as bordas dessa área.'
+      : `O banner usa só esta área da imagem: ${emPixels}. Todo texto, preço, produto, selo e logo fica inteiro dentro dela, com folga até a borda. Fora dela, só o fundo, que continua até todas as bordas da imagem: nada de margens, faixas ou áreas brancas ou vazias.`,
+    'Nenhum texto, preço, produto, selo ou logo pode ficar cortado ou encostado na borda da área. Letras grandes e legíveis.',
+  ];
+  if (comFaixas) formato.push('O que estiver cortado na borda da arte enviada, redesenhe inteiro e menor, dentro da área.');
+  const textoDoFormato = formato.join(' ');
   const partes = [];
   if (modo === 'ajustar') {
-    partes.push('Refaça este banner de supermercado na nova medida.', formato,
+    partes.push('Refaça este banner de supermercado na nova medida.', textoDoFormato,
       'Mantenha exatamente os mesmos textos, preços, produtos, marcas, logos e cores. Monte o layout de novo para a nova medida. Não invente nem altere nenhum texto ou número.');
   } else if (modo === 'melhorar') {
-    partes.push('Melhore este banner de supermercado, na mesma medida.', formato,
+    partes.push('Melhore este banner de supermercado, na mesma medida.', textoDoFormato,
       'Mantenha os mesmos textos, preços, produtos, marcas e logos, a não ser que o pedido do lojista diga outra coisa. Não invente nenhum texto ou número.');
   } else if (modo === 'completar') {
-    partes.push('Este banner de supermercado é mais baixo que a medida.', formato,
+    partes.push('Este banner de supermercado é mais baixo que a medida.', textoDoFormato,
       'Complete apenas o fundo acima e abaixo, continuando as cores e o estilo da arte. Não acrescente textos, preços nem produtos.');
   } else {
-    partes.push('Crie um banner de supermercado para aplicativo.', formato,
+    partes.push('Crie um banner de supermercado para aplicativo.', textoDoFormato,
       'Visual limpo, chamativo e profissional, no estilo de encarte de supermercado brasileiro.');
     // Ordem das imagens enviadas (entradas): logo, foto do produto, referencia.
     const ordem = [comLogo && 'a logo da loja', comLogo && comLogoEscura && 'a logo da loja para fundo escuro', produto && 'a foto do produto', comReferencia && 'uma referência de estilo'].filter(Boolean);
@@ -156,23 +219,34 @@ export class BannerComIa {
     return Buffer.from(await resposta.arrayBuffer());
   }
 
+  // Ajustar e melhorar: a arte na area do banner, numa imagem na medida do pedido, com as faixas de fora em
+  // cinza liso. Na area, a sobra da arte (ajustar, outra proporcao) fica branca, para nao confundir.
+  async naArea(original, tipo) {
+    const sharp = await this.sharp();
+    const area = areaDoBanner(tipo);
+    const arte = await sharp(original, { failOn: 'none' }).resize(area.w, area.h, { fit: 'contain', background: '#FFFFFF' }).png().toBuffer();
+    return sharp({ create: { width: area.largura, height: area.altura, channels: 3, background: COR_DE_FORA } })
+      .composite([{ input: arte, left: area.x, top: area.y }]).png().toBuffer();
+  }
+
   async paraPng(conteudo, lado = 1024) {
     const sharp = await this.sharp();
     return sharp(conteudo, { failOn: 'none' }).resize(lado, lado, { fit: 'inside' }).png().toBuffer();
   }
 
   // Imagens de entrada: a arte enviada (ajustar, completar) ou a logo e a foto do produto (criar).
-  async entradas({ modo, lojaId, imagemBase64, produtoId, logo = 'cantoDireito', referenciaBase64 = null, imagemUrl = null }) {
+  async entradas({ modo, tipo = 'principal', lojaId, imagemBase64, produtoId, logo = 'cantoDireito', referenciaBase64 = null, imagemUrl = null }) {
     if (modo === 'melhorar') {
       const original = imagemUrl ? await this.baixar(imagemUrl).catch(() => null) : null;
       if (!original?.length) throw recusa('Não deu para ler a imagem do banner.', 'banner_ia_sem_imagem');
-      return { original, imagens: [await this.paraPng(original)], produto: null, comLogo: false, comReferencia: false };
+      return { original, imagens: [await this.naArea(original, tipo)], produto: null, comLogo: false, comReferencia: false };
     }
     if (modo === 'ajustar' || modo === 'completar') {
       if (!imagemBase64) throw recusa('Envie a imagem do banner.', 'banner_ia_sem_imagem');
       const original = Buffer.from(String(imagemBase64), 'base64');
       if (!original.length) throw recusa('Envie a imagem do banner.', 'banner_ia_sem_imagem');
-      return { original, imagens: [await this.paraPng(original)], produto: null, comLogo: false, comReferencia: false };
+      const base = modo === 'ajustar' ? await this.naArea(original, tipo) : await this.paraPng(original);
+      return { original, imagens: [base], produto: null, comLogo: false, comReferencia: false };
     }
     const loja = (await this.loja(lojaId).get()).data() || {};
     const imagens = [];
@@ -232,11 +306,60 @@ export class BannerComIa {
     return { imagens: imagensGeradas, uso: json.usage || null };
   }
 
+  // Thay, 03/12: o banner nunca sai cortado. Nada desenhado fora da area: recorta a area. Algo fora: a imagem
+  // da IA entra inteira, e as sobras dos lados ganham a cor media da borda de cada lado.
+  async inteira(gerada, medida) {
+    const sharp = await this.sharp();
+    const encaixada = await sharp(gerada, { failOn: 'none' }).resize(medida.largura, medida.altura, { fit: 'inside' }).png().toBuffer();
+    const { width, height } = await sharp(encaixada).metadata();
+    const corDa = async (regiao) => {
+      const { channels } = await sharp(encaixada).extract(regiao).stats();
+      const [r, g, b] = channels.map((canal) => Math.round(canal.mean));
+      return { r, g, b };
+    };
+    const sobraX = medida.largura - width;
+    const sobraY = medida.altura - height;
+    const lados = { left: Math.floor(sobraX / 2), right: Math.ceil(sobraX / 2), top: Math.floor(sobraY / 2), bottom: Math.ceil(sobraY / 2) };
+    let imagem = encaixada;
+    if (sobraX > 0) {
+      const faixa = Math.min(4, width);
+      const [esquerda, direita] = await Promise.all([
+        corDa({ left: 0, top: 0, width: faixa, height }),
+        corDa({ left: width - faixa, top: 0, width: faixa, height }),
+      ]);
+      imagem = await sharp(imagem).extend({ left: lados.left, right: 0, top: 0, bottom: 0, background: esquerda }).png().toBuffer();
+      imagem = await sharp(imagem).extend({ left: 0, right: lados.right, top: 0, bottom: 0, background: direita }).png().toBuffer();
+    }
+    if (sobraY > 0) {
+      const faixa = Math.min(4, height);
+      const [cima, baixo] = await Promise.all([
+        corDa({ left: 0, top: 0, width, height: faixa }),
+        corDa({ left: 0, top: height - faixa, width, height: faixa }),
+      ]);
+      imagem = await sharp(imagem).extend({ left: 0, right: 0, top: lados.top, bottom: 0, background: cima }).png().toBuffer();
+      imagem = await sharp(imagem).extend({ left: 0, right: 0, top: 0, bottom: lados.bottom, background: baixo }).png().toBuffer();
+    }
+    return sharp(imagem);
+  }
+
+  async semNadaFora(gerada, tipo) {
+    const sharp = await this.sharp();
+    const area = areaDoBanner(tipo);
+    const lido = await sharp(gerada, { failOn: 'none' })
+      .resize(Math.round(area.largura / 2), Math.round(area.altura / 2), { fit: 'fill' })
+      .greyscale().raw().toBuffer({ resolveWithObject: true });
+    return !temConteudoFora(lido, area);
+  }
+
   // Na medida do tipo, em JPEG. No "completar", a arte original vai por cima, intacta, no meio.
   async naMedida(gerada, { tipo, modo, original }) {
     const sharp = await this.sharp();
     const medida = MEDIDAS_DO_BANNER[tipo];
-    let saida = sharp(gerada, { failOn: 'none' }).resize(medida.largura, medida.altura, { fit: 'cover', position: 'centre' });
+    // No completar, a arte enviada vai inteira por cima; a IA so faz o fundo, que pode ser recortado.
+    const recortar = modo === 'completar' || await this.semNadaFora(gerada, tipo);
+    let saida = recortar
+      ? sharp(gerada, { failOn: 'none' }).resize(medida.largura, medida.altura, { fit: 'cover', position: 'centre' })
+      : await this.inteira(gerada, medida);
     if (modo === 'completar' && original) {
       const arte = await sharp(original, { failOn: 'none' }).resize({ width: medida.largura, height: medida.altura, fit: 'inside' }).png().toBuffer();
       const { width, height } = await sharp(arte).metadata();
@@ -256,7 +379,7 @@ export class BannerComIa {
     if (!QUALIDADES_DO_BANNER.includes(qualidade)) throw recusa('Qualidade inválida.', 'banner_ia_qualidade');
     // Tela nova (03/12): no tema, a epoca escolhida vem em `tema` e a descricao em `detalhes`; basta uma.
     if (modo === 'criar' && !produtoId && !String(tema || '').trim() && !String(detalhes || '').trim()) throw recusa('Escolha um produto ou descreva o banner.', 'banner_ia_sem_base');
-    const entrada = await this.entradas({ modo, lojaId, imagemBase64, produtoId, logo, referenciaBase64, imagemUrl });
+    const entrada = await this.entradas({ modo, tipo, lojaId, imagemBase64, produtoId, logo, referenciaBase64, imagemUrl });
     const pedidos = DIRECOES_DO_BANNER[modo].map((direcao) => pedidoDoBanner({ modo, tipo, detalhes, produto: entrada.produto, tema, comLogo: entrada.comLogo, posicao, direcao, logo, comReferencia: entrada.comReferencia, comLogoEscura: Boolean(entrada.comLogoEscura) }));
     const { imagens, uso } = await this.chamarAsOpcoes({ pedidos, qualidade, tamanho: MEDIDAS_DO_BANNER[tipo].pedido, imagens: entrada.imagens });
     const quando = this.serverTimestamp();
