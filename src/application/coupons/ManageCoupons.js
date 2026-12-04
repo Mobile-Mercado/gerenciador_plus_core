@@ -1,6 +1,7 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { AppError } from '../../domain/errors/AppError.js';
 import { logger } from '../../infra/logger/logger.js';
+import { achaNaBusca } from '../loja/CarrinhoDoCliente.js';
 
 export const TIPO_TODOS = 'todos';
 export const TIPO_CLIENTE = 'cliente';
@@ -103,7 +104,7 @@ export class ManageCoupons {
       }
       destinatario = await this.couponRepository.findClienteDaLoja(targetClientId, account.establishmentId);
       if (!destinatario) {
-        throw new AppError('Este cliente ainda não comprou nesta loja.', { statusCode: 400, code: 'coupon_destinatario_invalido' });
+        throw new AppError('Cliente não encontrado nesta loja.', { statusCode: 400, code: 'coupon_destinatario_invalido' });
       }
     }
 
@@ -167,16 +168,13 @@ export class ManageCoupons {
   }
 
   // Busca de clientes da loja na criacao do cupom pessoal (cola RP-14 A.2): nome, telefone
-  // mascarado (so DDD e os 4 ultimos) e o id do Users. Busca por nome (sem acento) ou pelos
-  // digitos do telefone; no maximo 20, por nome.
+  // mascarado (so DDD e os 4 ultimos) e o id do Users. Mesma base e mesma busca da tela Clientes
+  // (Thay, 04/12): nome sem acento, e-mail ou digitos do telefone; no maximo 20, por nome.
   async buscarClientes({ actorUid, establishmentId, busca = '' }) {
     const account = await this.requireEstablishment(actorUid, establishmentId);
-    const termo = semAcento(busca);
-    const digitos = String(busca || '').replace(/\D/g, '');
     const clientes = await this.couponRepository.listClientesDaLoja(account.establishmentId);
     return clientes
-      .filter((cliente) => !termo || semAcento(cliente.nome).includes(termo)
-        || (digitos.length >= 4 && String(cliente.telefone || '').replace(/\D/g, '').includes(digitos)))
+      .filter((cliente) => achaNaBusca(cliente, busca))
       .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'))
       .slice(0, LIMITE_DA_BUSCA)
       .map((cliente) => ({ userId: cliente.userId, nome: cliente.nome || 'Cliente', telefone: telefoneMascarado(cliente.telefone) }));

@@ -1,5 +1,6 @@
 import { AppError } from '../../domain/errors/AppError.js';
 import instalacoesApp from '../../../functions/instalacoesApp.js';
+import { CarrinhoDoCliente, achaNaBusca } from './CarrinhoDoCliente.js';
 
 const { APPS_POR_WHITELABEL } = instalacoesApp;
 
@@ -114,9 +115,10 @@ export function validarFiltros(filtros = []) {
 }
 
 export class PublicoDasNotificacoes {
-  constructor({ firestore, agora = () => new Date() }) {
+  constructor({ firestore, agora = () => new Date(), clientesDaLoja = null }) {
     this.firestore = firestore;
     this.agora = agora;
+    this.clientesDaLoja = clientesDaLoja || new CarrinhoDoCliente({ firestore });
   }
 
   loja(lojaId) {
@@ -233,19 +235,26 @@ export class PublicoDasNotificacoes {
     }));
   }
 
-  // Busca de "Clientes escolhidos" (revisão do passo 5, item 2): por nome ou telefone; devolve o nome e os 4
-  // últimos dígitos, nunca o telefone. No app de marca, contas da marca com token; no Móbile, quem comprou.
+  // Busca de "Clientes escolhidos": a mesma base da tela Clientes (quem comprou e quem nunca comprou), por
+  // nome, telefone ou e-mail (Thay, 04/12). Devolve o nome, os 4 últimos dígitos e se tem aparelho para
+  // receber (`recebe`); nunca o telefone nem o e-mail.
   async buscarClientes(lojaId, busca, { maximo = 20 } = {}) {
     const texto = semAcento(busca);
     const numeros = digitos(busca);
     if (texto.length < 2 && numeros.length < 4) return [];
     const marca = await this.marcaDaLoja(lojaId);
-    const lista = marca ? await this.contasDaMarcaComToken(marca) : await this.compradoresComTelefone(lojaId);
-    return lista
-      .filter((c) => (numeros.length >= 4 && c.telefone.includes(numeros)) || (texto.length >= 2 && semAcento(c.nome).includes(texto)))
+    const achados = (await this.clientesDaLoja.todosDaLoja(lojaId))
+      .filter((c) => achaNaBusca(c, busca))
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
-      .slice(0, maximo)
-      .map((c) => ({ id: c.id, nome: c.nome, final: c.telefone.length >= 4 ? c.telefone.slice(-4) : '' }));
+      .slice(0, maximo);
+    if (!achados.length) return [];
+    const ids = achados.map((c) => c.userId);
+    const tokens = marca ? (await this.tokensDaMarca(marca)).filter((t) => ids.includes(t.clientId)) : await this.tokensDosClientes(ids);
+    const comAparelho = new Set(tokens.map((t) => t.clientId));
+    return achados.map((c) => {
+      const telefone = digitos(c.telefone);
+      return { id: c.userId, nome: c.nome, final: telefone.length >= 4 ? telefone.slice(-4) : '', recebe: comAparelho.has(c.userId) };
+    });
   }
 
   // { tipo: 'todos' | 'segmento' | 'clientes', filtros?, clientes? } -> { tokens, clientes, aparelhos, marca }.

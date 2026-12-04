@@ -15,6 +15,18 @@ const paraData = (valor) => {
   return data && !Number.isNaN(data.getTime()) ? data : null;
 };
 
+// Busca de clientes igual em todo o Gerenciador (Thay, 04/12: "em qualquer lugar que eu busca-los devo
+// encontra-los"): nome sem acento, e-mail ou digitos do telefone (4 ou mais).
+const semAcentoNaBusca = (texto) => String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+export function achaNaBusca(cliente, busca) {
+  const texto = semAcentoNaBusca(busca);
+  const numeros = String(busca || '').replace(/\D/g, '');
+  if (!texto) return true;
+  if (numeros.length >= 4 && String(cliente.telefone || '').replace(/\D/g, '').includes(numeros)) return true;
+  if (texto.length < 2) return false;
+  return semAcentoNaBusca(cliente.nome).includes(texto) || String(cliente.email || '').toLowerCase().includes(texto);
+}
+
 export class CarrinhoDoCliente {
   constructor({ firestore, agora = () => Date.now() }) {
     this.firestore = firestore;
@@ -85,6 +97,24 @@ export class CarrinhoDoCliente {
     if (this.guardados.size > 200) this.guardados.clear();
     this.guardados.set(lojaId, { valor, ate: this.agora() + GUARDA_DOS_SEM_COMPRA_MS });
     return valor;
+  }
+
+  // Todos os clientes da loja, a mesma base da tela Clientes: quem comprou (ResumoClientes) e quem nunca
+  // comprou (semCompra). [{ userId, nome, telefone, email, comprou }].
+  async todosDaLoja(lojaId) {
+    const loja = this.firestore.collection('estabelecimentos').doc(lojaId);
+    const [resumos, { clientes: semCompra }] = await Promise.all([loja.collection('ResumoClientes').get(), this.semCompra(lojaId)]);
+    const porId = new Map();
+    // Sem userId (cliente so do pedido, sem cadastro) nao entra: nao ha a quem mandar.
+    resumos.docs.forEach((bloco) => Object.values(bloco.data()?.clientes || {}).forEach((cliente) => {
+      const userId = String(cliente?.userId || '');
+      if (!userId || porId.has(userId)) return;
+      porId.set(userId, { userId, nome: String(cliente?.nome || '').trim() || 'Cliente', telefone: String(cliente?.telefone || ''), email: String(cliente?.email || ''), comprou: true });
+    }));
+    semCompra.forEach((cliente) => {
+      if (!porId.has(cliente.userId)) porId.set(cliente.userId, { userId: cliente.userId, nome: cliente.nome, telefone: String(cliente.telefone || ''), email: String(cliente.email || ''), comprou: false });
+    });
+    return [...porId.values()];
   }
 
   // { itens: [{ nome, quantidade }], desde: ISO da data mais recente do carrinho ou null }.
