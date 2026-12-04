@@ -51,10 +51,16 @@ test('sem compra: cadastros do app da marca e quem tem carrinho na loja, sem que
   assert.equal(ana.nome, 'Ana Cadastro');
   assert.deepEqual(ana.provedoresDeLogin, ['google.com']);
   assert.equal(clientes.find((c) => c.userId === 'u-movel').carrinhoDesde, '2026-12-01T10:00:00.000Z');
+  // Quem comprou e tem carrinho tambem aparece em carrinhos (filtro "Deixaram produtos no carrinho").
+  await banco.collection('Users').doc('u-comprou').collection('ShoppingCart').doc('c3').set({ companyRef: loja, createdAt: new Date('2026-12-02T10:00:00Z') });
+  await banco.collection('Users').doc('u-comprou').collection('ShoppingCart').doc('c3').collection('Items').doc('p2').set({ product: { name: 'Leite' }, quantity: 1 });
   // Guardada por 10 minutos.
   await banco.collection('Users').doc('u-novo').set({ name: 'Novo', whitelabelId: 'br.com.zero.grau' });
   assert.equal((await servico.semCompra('zg')).clientes.length, 2);
   agora = 11 * 60 * 1000;
-  assert.equal((await servico.semCompra('zg')).clientes.length, 3);
+  const depois = await servico.semCompra('zg');
+  assert.equal(depois.clientes.length, 3);
+  assert.deepEqual(Object.keys(depois.carrinhos).sort(), ['u-comprou', 'u-movel']);
+  assert.equal(depois.carrinhos['u-comprou'], '2026-12-02T10:00:00.000Z');
   assert.ok(readFileSync(new URL('../src/http/routes/clientesDaLojaRoutes.js', import.meta.url), 'utf8').includes("router.get('/sem-compra', requirePermission('clients.view')"));
 });

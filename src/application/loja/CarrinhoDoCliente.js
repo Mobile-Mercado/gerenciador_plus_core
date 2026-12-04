@@ -25,7 +25,8 @@ export class CarrinhoDoCliente {
   // Quem tem cadastro e nunca fez pedido nesta loja: no app proprio da loja (Users.whitelabelId da marca),
   // todos os cadastros da marca; em qualquer loja, quem tem carrinho com item nela. Quem ja comprou vem do
   // ResumoClientes (a lista da tela). Devolve { clientes: [{ userId, nome, email, telefone, cpf,
-  // aniversario, cadastroEm, provedoresDeLogin, carrinhoDesde }] }.
+  // aniversario, cadastroEm, provedoresDeLogin, carrinhoDesde }], carrinhos: { userId: ISO ou null } } (todos
+  // com carrinho com item nesta loja).
   async semCompra(lojaId) {
     const guardado = this.guardados.get(lojaId);
     if (guardado && guardado.ate > this.agora()) return guardado.valor;
@@ -49,13 +50,18 @@ export class CarrinhoDoCliente {
     }
     // Carrinho com item nesta loja, de quem nunca comprou nela (inclui o app Mobile de varias lojas).
     const carrinhoDesde = new Map();
+    // Thay, 03/12 (filtro "Deixaram produtos no carrinho"): todos com carrinho com item, inclusive quem comprou.
+    const todosOsCarrinhos = {};
     await Promise.all(carrinhos.docs.map(async (carrinho) => {
       const userId = carrinho.ref.parent.parent?.id || '';
-      if (!userId || compraram.has(userId)) return;
+      if (!userId) return;
       const itens = await carrinho.ref.collection('Items').limit(1).get();
       if (itens.empty) return;
       const dados = carrinho.data() || {};
       const data = paraData(dados.updatedAt) || paraData(dados.createdAt);
+      const atual = todosOsCarrinhos[userId];
+      todosOsCarrinhos[userId] = data && (!atual || atual < data.toISOString()) ? data.toISOString() : (atual || null);
+      if (compraram.has(userId)) return;
       if (data && (!carrinhoDesde.has(userId) || carrinhoDesde.get(userId) < data)) carrinhoDesde.set(userId, data);
       if (!carrinhoDesde.has(userId)) carrinhoDesde.set(userId, null);
     }));
@@ -75,7 +81,7 @@ export class CarrinhoDoCliente {
       provedoresDeLogin: Array.isArray(u.provedoresDeLogin) ? u.provedoresDeLogin : [],
       carrinhoDesde: carrinhoDesde.get(userId)?.toISOString() || null,
     }));
-    const valor = { clientes };
+    const valor = { clientes, carrinhos: todosOsCarrinhos };
     if (this.guardados.size > 200) this.guardados.clear();
     this.guardados.set(lojaId, { valor, ate: this.agora() + GUARDA_DOS_SEM_COMPRA_MS });
     return valor;
