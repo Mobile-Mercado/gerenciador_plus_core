@@ -4,8 +4,8 @@ import {
   ARQUIVOS_DA_APARENCIA, ARQUIVOS_DO_FUNDO, ARQUIVOS_TRAVADOS, AVISO_DO_ARQUIVO_TRAVADO, aberturaDaLoja, conjuntoDaLoja, ofertasDaLoja, primeiraTelaDaLoja,
 } from '../../domain/loja/aparencias.js';
 import { blocoDaLoja, coresPadraoDe } from '../../domain/loja/primeiroAcesso.js';
-import { conferirAnimacao, conferirImagem, decodificar, gravarNoStorage } from './arquivosDaAparencia.js';
-import { DOCUMENTO_DA_GALERIA_DE_CARREGAMENTOS } from '../../domain/loja/appDoCliente.js';
+import { conferirAnimacao, conferirIcone, conferirImagem, decodificar, gravarNoStorage } from './arquivosDaAparencia.js';
+import { DOCUMENTO_DA_GALERIA_DE_CARREGAMENTOS, DOCUMENTO_DA_GALERIA_DE_ICONES_TODAS } from '../../domain/loja/appDoCliente.js';
 
 // Cola B56-24 (A2): animacao padrao da Abertura de todas as lojas. Leitura aberta na regra (o app
 // le antes do login); gravacao so pelo Core.
@@ -89,6 +89,28 @@ export class AparenciaDaLoja {
       transacao.set(ref, { itens: [...itens, { ...item, criadoPor: ator.uid || null }], atualizadoEm: this.serverTimestamp() }, { merge: true });
     });
     return { item, galeria: await this.galeriaDeCarregamentos() };
+  }
+
+  // Cola do Thay (07/12), item 1: galeria de icones "Todas", a mesma para todas as lojas. PNG, WEBP ou
+  // SVG, quadrado, ate 20 KB (PNG maior vira WEBP), como o icone de conjunto.
+  async galeriaDeIconesTodas() {
+    const documento = await this.firestore.doc(DOCUMENTO_DA_GALERIA_DE_ICONES_TODAS).get();
+    const itens = documento.exists && Array.isArray(documento.data()?.itens) ? documento.data().itens : [];
+    return itens.filter((item) => item?.id && item?.imagemUrl).map(({ id, nome, imagemUrl }) => ({ id, nome: nome || 'icone', imagemUrl }));
+  }
+
+  async adicionarIconeTodas({ conteudoBase64, tipoArquivo, nome } = {}, ator = {}) {
+    const arquivo = await conferirIcone(decodificar(conteudoBase64), tipoArquivo);
+    const id = `iconeTodas_${this.agora()}`;
+    const url = await gravarNoStorage(this.bucket, `appMobile/aparenciaPadrao/iconesTodas/${id}.${arquivo.extensao}`, arquivo.conteudo, arquivo.contentType);
+    const item = { id, nome: String(nome || '').trim().slice(0, 120) || 'icone', imagemUrl: url };
+    const ref = this.firestore.doc(DOCUMENTO_DA_GALERIA_DE_ICONES_TODAS);
+    await this.firestore.runTransaction(async (transacao) => {
+      const documento = await transacao.get(ref);
+      const itens = documento.exists && Array.isArray(documento.data()?.itens) ? documento.data().itens : [];
+      transacao.set(ref, { itens: [...itens, { ...item, criadoPor: ator.uid || null }], atualizadoEm: this.serverTimestamp() }, { merge: true });
+    });
+    return { item, galeria: await this.galeriaDeIconesTodas() };
   }
 
   // Cola B56-25 (item 7): cores com que as lojas novas nascem. As lojas que ja existem nao mudam.
