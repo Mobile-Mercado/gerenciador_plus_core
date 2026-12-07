@@ -370,3 +370,30 @@ test('Abertura (Thay, 04/12): fundo transparente, padrão desligado', () => {
   assert.equal(blocoDaLoja('abertura', { abertura: { fundoTransparente: true } }).fundoTransparente, true);
   assert.equal(blocoDaLoja('abertura', { abertura: { fundoTransparente: 'sim' } }).fundoTransparente, false);
 });
+
+// Cola do Thay (07/12): icone "Todas" da galeria e banners verticais por loja.
+test('icone "Todas": SVG quadrado entra na galeria; a loja escolhe um da galeria ou volta ao desenho; verticais liga e desliga', async () => {
+  const { AppDoClienteDaLoja } = await import('../src/application/loja/AppDoClienteDaLoja.js');
+  const { aparenciaDaHome } = await import('../src/domain/loja/appDoCliente.js');
+  const { banco, armazenamento, aparencia } = montar();
+  assert.deepEqual(await aparencia.galeriaDeIconesTodas(), []);
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64"/></svg>');
+  const { item, galeria } = await aparencia.adicionarIconeTodas({ conteudoBase64: svg.toString('base64'), tipoArquivo: 'image/svg+xml', nome: 'todas.svg' }, { uid: 'admin-1' });
+  assert.equal(item.nome, 'todas.svg');
+  assert.ok(armazenamento.salvos.at(-1).caminho.startsWith('appMobile/aparenciaPadrao/iconesTodas/iconeTodas_'));
+  assert.ok(armazenamento.salvos.at(-1).caminho.endsWith('.svg'));
+  assert.deepEqual(galeria, [item]);
+  const largo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"></svg>');
+  await assert.rejects(aparencia.adicionarIconeTodas({ conteudoBase64: largo.toString('base64'), tipoArquivo: 'image/svg+xml' }), (erro) => erro.code === 'conjunto_icone_nao_quadrado');
+  await assert.rejects(aparencia.adicionarIconeTodas({ conteudoBase64: svg.toString('base64'), tipoArquivo: 'image/jpeg' }), (erro) => erro.code === 'conjunto_icone_tipo');
+
+  const app = new AppDoClienteDaLoja({ firestore: banco, serverTimestamp: () => AGORA });
+  await assert.rejects(app.salvar('loja-1', { aparenciaHome: { iconeTodas: { imagemUrl: 'https://outro/site.png' } } }), (erro) => erro.code === 'icone_todas_fora_da_galeria');
+  await app.salvar('loja-1', { aparenciaHome: { iconeTodas: { imagemUrl: item.imagemUrl }, bannersVerticais: { ativo: false } } });
+  assert.deepEqual(banco.dados(LOJA).aparenciaHome.iconeTodas, { imagemUrl: item.imagemUrl });
+  assert.deepEqual(aparenciaDaHome(banco.dados(LOJA).aparenciaHome).bannersVerticais, { ativo: false });
+  await app.salvar('loja-1', { aparenciaHome: { iconeTodas: { imagemUrl: null }, bannersVerticais: { ativo: true } } });
+  assert.deepEqual(aparenciaDaHome(banco.dados(LOJA).aparenciaHome).iconeTodas, { imagemUrl: null });
+  assert.deepEqual(aparenciaDaHome({}).bannersVerticais, { ativo: true }, 'sem o campo, ligados como hoje');
+  assert.deepEqual(aparenciaDaHome({ bannersVerticais: { ativo: 'nao' } }).bannersVerticais, { ativo: true });
+});

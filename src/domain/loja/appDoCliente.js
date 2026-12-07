@@ -35,6 +35,20 @@ export function carregamentoDaHome(gravado) {
   return { animacaoUrl: typeof url === 'string' && url ? url : null };
 }
 
+// Cola do Thay (07/12), item 1: icone "Todas" da loja, escolhido na galeria do Admin
+// (aparenciaPadrao/iconesTodas). Sem imagem (null ou campo ausente), o app usa o desenho de hoje.
+export const DOCUMENTO_DA_GALERIA_DE_ICONES_TODAS = 'aparenciaPadrao/iconesTodas';
+export function iconeTodasDaHome(gravado) {
+  const url = gravado && typeof gravado === 'object' ? gravado.imagemUrl : null;
+  return { imagemUrl: typeof url === 'string' && url ? url : null };
+}
+
+// Cola do Thay (07/12), item 2: banners verticais ligados ou desligados por loja. Sem o campo, ligados.
+export function bannersVerticaisDaHome(gravado) {
+  const ativo = gravado && typeof gravado === 'object' ? gravado.ativo : undefined;
+  return { ativo: typeof ativo === 'boolean' ? ativo : true };
+}
+
 // Item 2: formas de pagamento. cobradoEm: 'entrega' e presencial (na entrega ou na retirada).
 export const FORMAS_DE_PAGAMENTO = Object.freeze({
   pix: Object.freeze({ nome: 'Pix' }),
@@ -71,6 +85,8 @@ export function aparenciaDaHome(gravada) {
     textoBusca: typeof valor.textoBusca === 'string' && valor.textoBusca.trim() ? valor.textoBusca.trim().slice(0, TEXTO_BUSCA_MAXIMO) : null,
     todasCategorias: ESTILOS_TODAS_CATEGORIAS.includes(valor.todasCategorias) ? valor.todasCategorias : ESTILO_TODAS_CATEGORIAS_PADRAO,
     carregamento: carregamentoDaHome(valor.carregamento),
+    iconeTodas: iconeTodasDaHome(valor.iconeTodas),
+    bannersVerticais: bannersVerticaisDaHome(valor.bannersVerticais),
   };
 }
 

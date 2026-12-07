@@ -138,6 +138,13 @@ export const carregamentoDaGaleriaSchema = z.object({
   nome: z.string().max(120).optional(),
 }).strict();
 
+// Cola do Thay (07/12), item 1: um icone "Todas" para a galeria.
+export const iconeTodasDaGaleriaSchema = z.object({
+  conteudoBase64: z.string().min(1).max(170000),
+  tipoArquivo: z.string().min(1).max(40),
+  nome: z.string().max(120).optional(),
+}).strict();
+
 // Criador de icones com IA (Thay, 27/11): uma categoria por chamada.
 export const iconeComIaSchema = z.object({
   categoriaId: z.string().trim().min(1).max(120).regex(/^[^/]+$/),
