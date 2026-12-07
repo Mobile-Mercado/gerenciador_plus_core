@@ -37,6 +37,15 @@
 // pelas horas dos arquivos nas cargas dos ultimos 15 dias, pinta "sem arquivo" onde o Linear ficou 2 h
 // uteis sem mandar arquivo, so por cima do que ja esta "normal" (onde se sabe que o integrador lia;
 // "Sem registro" continua sem trecho) e com os trechos provados por cima. Nada e apagado.
+//
+// Cola 110, item 1: para dizer que o catalogo atualiza, conta so arquivo de produto (parcial ou
+// completo, ehArquivoDeProduto). O arquivo de promocao (REGRASPRECOS) nao conta: a G&S recebia so
+// promocao de 02/12 a 04/12 e a faixa ficava normal com o catalogo parado desde 01/12 16:41. A
+// regravacao (regra 2h_uteis_07_21_produto) refaz, uma vez por loja, o mes anterior e o atual pelas
+// cargas que ainda existem. A hora do ultimo arquivo de produto fica no controle (ultimoArquivoEm) e
+// cada passada so olha as cargas que chegaram desde a anterior. O controle tambem guarda
+// alertaSemArquivoEm (quando a parada atinge as 2 h uteis), lido pelo push "Integrador sem atualizar o
+// catalogo" (notifyStaleIntegrations, mobile_firebase_api), que segue esta mesma regra.
 
 const ESTADOS = Object.freeze({ NORMAL: 'normal', SEM_ARQUIVO: 'sem_arquivo', PARADO: 'parado' });
 const PRIORIDADE = Object.freeze({ normal: 1, sem_arquivo: 2, parado: 3 });
@@ -52,8 +61,10 @@ const LIMITE_SEM_ARQUIVO_MS = 12 * HORA;
 const LIMITE_UTIL_SEM_ARQUIVO_MS = 2 * HORA;
 const ABRE_MS = 7 * HORA;
 const FECHA_MS = 21 * HORA;
-const REGRA_DO_ARQUIVO = '2h_uteis_07_21';
-const CARGAS_PARA_O_ULTIMO_ARQUIVO = 20;
+// Cola 110: so arquivo de produto (antes, '2h_uteis_07_21', contava tambem a promocao).
+const REGRA_DO_ARQUIVO = '2h_uteis_07_21_produto';
+// Folga ao procurar as cargas que chegaram desde a passada anterior.
+const FOLGA_DAS_CARGAS_MS = 30 * MINUTO;
 const DIAS_DOS_LOGS = 15;
 // Loja que nunca teve linha e esta sem sinal ha mais disto nao entra (integrador desinstalado).
 const SEM_SINAL_PARA_COMECAR_MS = 30 * DIA;
@@ -182,10 +193,25 @@ function horaDoArquivo(carga) {
   return Math.min(nome, chegada);
 }
 
+// Cola 110, item 1: arquivo de produto = carga parcial ou completa (kind 'partial' ou 'full'). A de
+// promocao (kind 'promotions', REGRASPRECOS) e qualquer outro tipo nao contam. Carga sem kind (gravada
+// antes do campo existir): conta, salvo o nome de promocao.
+function ehArquivoDeProduto(carga) {
+  const tipo = carga?.kind;
+  if (typeof tipo === 'string' && tipo) return tipo === 'full' || tipo === 'partial';
+  return !/REGRAS/i.test(typeof carga?.fileName === 'string' ? carga.fileName : '');
+}
+
+// Hora do ultimo arquivo de produto entre as cargas (null sem nenhum).
+function ultimoArquivoDasCargas(cargas, ate = Infinity) {
+  const horas = cargas.filter(ehArquivoDeProduto).map(horaDoArquivo).filter((ms) => ms !== null && ms <= ate);
+  return horas.length ? Math.max(...horas) : null;
+}
+
 // Cola 104, item 4: trechos "sem arquivo" pelas horas dos arquivos ate `ate` (entre um arquivo e o
-// seguinte, quando o seguinte veio depois do alerta; e do ultimo ate `ate`).
+// seguinte, quando o seguinte veio depois do alerta; e do ultimo ate `ate`). Cola 110: so os de produto.
 function semArquivoPelosArquivos(cargas, ate) {
-  const horas = [...new Set(cargas.map(horaDoArquivo).filter((ms) => ms !== null && ms <= ate))].sort((a, b) => a - b);
+  const horas = [...new Set(cargas.filter(ehArquivoDeProduto).map(horaDoArquivo).filter((ms) => ms !== null && ms <= ate))].sort((a, b) => a - b);
   const pinturas = [];
   const seguidas = [...horas, ate];
   for (let i = 1; i < seguidas.length; i += 1) {
@@ -301,20 +327,31 @@ async function gravarPinturas({
   return Object.keys(meses);
 }
 
-// Hora do ultimo arquivo do Linear (Cola 104): a mais recente entre as ultimas cargas que chegaram.
-async function ultimoArquivo({ db, lojaId }) {
-  const lidas = await db.collection('estabelecimentos').doc(lojaId).collection('IntegrationLogs')
-    .orderBy('receivedAt', 'desc').limit(CARGAS_PARA_O_ULTIMO_ARQUIVO).get();
-  const horas = lidas.docs.map((doc) => horaDoArquivo(doc.data())).filter((ms) => ms !== null);
-  return horas.length ? Math.max(...horas) : null;
-}
-
 async function cargasDesde({ db, lojaId, desde, quando }) {
   const lidas = await db.collection('estabelecimentos').doc(lojaId).collection('IntegrationLogs')
     .where('receivedAt', '>=', quando(desde))
-    .select('receivedAt', 'startedAt', 'fileName')
+    .select('receivedAt', 'startedAt', 'fileName', 'kind')
     .get();
   return lidas.docs.map((doc) => doc.data());
+}
+
+// Hora do ultimo arquivo de produto (Cola 110; antes, Cola 104, de qualquer arquivo entre as 20
+// ultimas cargas, e 20 promocoes seguidas escondiam o produto). Com a regravacao, vem das cargas dela;
+// senao, a do controle mais as cargas que chegaram desde a passada anterior. Sem nenhuma das duas, as
+// cargas dos ultimos 15 dias.
+async function ultimoArquivoDeProduto({ db, lojaId, controle, inicio, agora, quando, cargasDaRegravacao = null }) {
+  if (cargasDaRegravacao) return ultimoArquivoDasCargas(cargasDaRegravacao, agora);
+  const guardado = emMs(controle?.ultimoArquivoEm);
+  const desde = guardado === null ? agora - DIAS_DOS_LOGS * DIA : Math.min(inicio ?? agora, agora) - FOLGA_DAS_CARGAS_MS;
+  const novo = ultimoArquivoDasCargas(await cargasDesde({ db, lojaId, desde, quando }), agora);
+  if (guardado === null) return novo;
+  return novo === null ? guardado : Math.max(guardado, novo);
+}
+
+// Comeco do mes anterior ao de `agora` (Sao Paulo): a regravacao da Cola 110 refaz os dois meses.
+function comecoDoMesAnterior(agora) {
+  const { de } = limitesDoMes(mesDe(agora));
+  return limitesDoMes(mesDe(de - 1)).de;
 }
 
 // Uma passada de uma loja. Devolve { estado, meses } ou { pulada }.
@@ -350,19 +387,23 @@ async function registrarLinhaDaLoja({ db, lojaId, agora = Date.now(), quando }) 
     refazerAntesDe = ate;
     preenchido = { cargas: doLogs.cargas, ate: quando(ate), versao: VERSAO_DO_PREENCHIMENTO };
   }
-  // Cola 104, item 4: uma vez por loja, "sem arquivo" pela regra das 2 h nos ultimos 15 dias, so por
+  // Cola 104, item 4, e Cola 110, item 1: uma vez por loja, "sem arquivo" pela regra das 2 h uteis
+  // sem arquivo de produto, desde o comeco do mes anterior (pelas cargas que ainda existem), so por
   // cima do normal, com os provados por cima de tudo.
   const sobreNormal = [];
   let regravado = null;
+  let cargasDaRegravacao = null;
   if (controle?.semArquivoPelosLogs?.regra !== REGRA_DO_ARQUIVO) {
-    const pelosArquivos = semArquivoPelosArquivos(await cargasDesde({ db, lojaId, desde: agora - DIAS_DOS_LOGS * DIA, quando }), agora);
+    const desde = comecoDoMesAnterior(agora);
+    cargasDaRegravacao = await cargasDesde({ db, lojaId, desde, quando });
+    const pelosArquivos = semArquivoPelosArquivos(cargasDaRegravacao, agora);
     sobreNormal.push(...pelosArquivos.pinturas);
-    regravado = { regra: REGRA_DO_ARQUIVO, arquivos: pelosArquivos.arquivos, ate: quando(agora) };
+    regravado = { regra: REGRA_DO_ARQUIVO, arquivos: pelosArquivos.arquivos, desde: quando(desde), ate: quando(agora) };
   }
   // Cola 104, item 2: os trechos provados ficam por cima de tudo em toda passada.
   const provados = trechosProvados(controle);
   if (inicio === null || inicio > agora) inicio = agora;
-  const ultimo = await ultimoArquivo({ db, lojaId });
+  const ultimo = await ultimoArquivoDeProduto({ db, lojaId, controle, inicio, agora, quando, cargasDaRegravacao });
   const passada = pinturasDaPassada({ agora, inicio, comeco, status, ultimaCargaEm: ultimo });
   pinturas.push(...passada.pinturas);
   const meses = await gravarPinturas({
@@ -374,7 +415,11 @@ async function registrarLinhaDaLoja({ db, lojaId, agora = Date.now(), quando }) 
     ultimaPassadaEm: quando(agora),
     estadoAgora: passada.estado,
     // Cola 104, item 3: a faixa mostra "Sem arquivo do Linear desde HH:MM" com esta hora.
+    // Cola 110: so arquivo de produto.
     ultimoArquivoEm: ultimo === null ? null : quando(ultimo),
+    // Cola 110, item 2: quando a parada atinge as 2 h uteis (o push "Integrador sem atualizar o
+    // catalogo" sai a partir daqui). Sem arquivo de produto conhecido, null.
+    alertaSemArquivoEm: ultimo === null ? null : quando(alertaSemArquivoEm(ultimo)),
     ...(preenchido ? { preenchidoPelosLogs: preenchido } : {}),
     ...(regravado ? { semArquivoPelosLogs: regravado } : {}),
   }, { merge: true });
@@ -393,6 +438,8 @@ module.exports = {
   REGRA_DO_ARQUIVO,
   VERSAO_DO_PREENCHIMENTO,
   alertaSemArquivoEm,
+  comecoDoMesAnterior,
+  ehArquivoDeProduto,
   emMs,
   horaDoArquivo,
   limitesDoMes,

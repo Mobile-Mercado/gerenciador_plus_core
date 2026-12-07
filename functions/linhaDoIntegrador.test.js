@@ -301,7 +301,7 @@ test('Cola 104: regravacao pela regra das 2 h nao sobrescreve trecho provado nem
     return saida;
   }, []));
   const controle = banco.docs.get(`${L}/LinhaDoIntegrador/controle`);
-  assert.equal(controle.semArquivoPelosLogs.regra, '2h_uteis_07_21');
+  assert.equal(controle.semArquivoPelosLogs.regra, '2h_uteis_07_21_produto');
   assert.equal(controle.ultimoArquivoEm.getTime(), sp('2026-11-28T13:42'));
   assert.equal(controle.trechosProvados.length, 1);
   assert.equal(banco.docs.size, antes);
@@ -313,4 +313,100 @@ test('Cola 104: regravacao pela regra das 2 h nao sobrescreve trecho provado nem
     ['sem_arquivo', '11-28T13:42', '11-28T14:00'], ['normal', '11-28T14:00', '11-28T15:00'], ['sem_arquivo', '11-28T15:00', '11-28T16:05'],
   ]);
   assert.deepEqual(depois.slice(0, 2), [['normal', '11-26T08:00', '11-26T10:00'], ['parado', '11-26T10:00', '11-27T07:00']]);
+});
+
+// Cola 110, itens 1 e 4: para dizer que o catalogo atualiza, so conta arquivo de produto (parcial ou
+// completo); a promocao (REGRASPRECOS) nao conta. Caso da G&S: produto ate 01/12 16:41 e promocao ate
+// 04/12 09:17 vira "sem arquivo" desde 01/12 16:41. Falha com o codigo de antes (a promocao contava:
+// ultimo arquivo 04/12 09:17 e normal de 04/12 05:20 a 09:17).
+const nomeDoLinear = (prefixo, diaHora) => `${prefixo}${diaHora.slice(8, 10)}${diaHora.slice(5, 7)}${diaHora.slice(0, 4)}${diaHora.slice(11, 13)}${diaHora.slice(14, 16)}00.xml`;
+const cargaDoLinear = (kind, prefixo, diaHora, lidaEm = diaHora) => ({
+  kind, fileName: nomeDoLinear(prefixo, diaHora), startedAt: new Date(sp(lidaEm) + MIN), receivedAt: new Date(sp(lidaEm) + MIN + 5000),
+});
+
+test('Cola 110: arquivo de produto = parcial ou completo; promocao e outros tipos nao contam', () => {
+  const { ehArquivoDeProduto } = require('./linhaDoIntegrador');
+  assert.equal(ehArquivoDeProduto({ kind: 'partial', fileName: 'PRODUTOSPARCIAL01122026164128.xml' }), true);
+  assert.equal(ehArquivoDeProduto({ kind: 'full', fileName: 'PRODUTOS01122026020000.xml' }), true);
+  assert.equal(ehArquivoDeProduto({ kind: 'promotions', fileName: 'REGRASPRECOS04122026091743.xml' }), false);
+  assert.equal(ehArquivoDeProduto({ kind: 'outro', fileName: 'PRODUTOS01122026020000.xml' }), false);
+  // Carga sem kind: conta, salvo o nome de promocao.
+  assert.equal(ehArquivoDeProduto({ fileName: 'PRODUTOSPARCIAL01122026164128.xml' }), true);
+  assert.equal(ehArquivoDeProduto({ fileName: 'REGRASPRECOS04122026091743.xml' }), false);
+  // A regra das 2 h tambem: promocao depois do produto nao tira o "sem arquivo".
+  const cargas = [
+    cargaDoLinear('partial', 'PRODUTOSPARCIAL', '2026-12-01T16:41'),
+    cargaDoLinear('promotions', 'REGRASPRECOS', '2026-12-02T11:15'),
+    cargaDoLinear('promotions', 'REGRASPRECOS', '2026-12-04T09:17'),
+  ];
+  const ate = sp('2026-12-07T08:05');
+  assert.deepEqual(semArquivoPelosArquivos(cargas, ate).pinturas.map((p) => [p.estado, p.de, p.ate]), [['sem_arquivo', sp('2026-12-01T16:41'), ate]]);
+});
+
+test('Cola 110: G&S com promocao ate 04/12 e produto so ate 01/12 16:41 vira "sem arquivo" desde 01/12 16:41; volta ao normal com arquivo de produto', async () => {
+  const { FirestoreEmMemoria } = await import('../test/apoio/firestoreEmMemoria.js');
+  const L = 'estabelecimentos/loja-gs';
+  const d = (diaHora) => new Date(sp(diaHora));
+  const agora = sp('2026-12-07T08:05');
+  const promocoes = ['2026-12-02T11:15', '2026-12-02T15:16', '2026-12-02T20:16', '2026-12-03T11:16', '2026-12-03T12:16',
+    '2026-12-04T04:17', '2026-12-04T08:17', '2026-12-04T09:17'];
+  const banco = new FirestoreEmMemoria({
+    [`${L}/IntegrationStatus/current`]: LENDO(agora),
+    // Produto de 01/12 lido em 02/12 11:45 (rajada); depois so promocao (mais de 20 cargas de promocao
+    // nao escondem o produto).
+    [`${L}/IntegrationLogs/full`]: cargaDoLinear('full', 'PRODUTOS', '2026-12-01T02:00', '2026-12-02T11:44'),
+    [`${L}/IntegrationLogs/parcial1`]: cargaDoLinear('partial', 'PRODUTOSPARCIAL', '2026-12-01T08:08', '2026-12-02T11:44'),
+    [`${L}/IntegrationLogs/parcial2`]: cargaDoLinear('partial', 'PRODUTOSPARCIAL', '2026-12-01T16:41', '2026-12-02T11:45'),
+    ...Object.fromEntries(promocoes.map((diaHora, n) => [`${L}/IntegrationLogs/promo${n}`, cargaDoLinear('promotions', 'REGRASPRECOS', diaHora)])),
+    ...Object.fromEntries(Array.from({ length: 25 }, (_, n) => [`${L}/IntegrationLogs/promoExtra${n}`, cargaDoLinear('promotions', 'REGRASPRECOS', '2026-12-04T09:17')])),
+    // Gravado pela regra da Cola 104 (contava a promocao).
+    [`${L}/LinhaDoIntegrador/2026-12`]: {
+      mes: '2026-12',
+      segmentos: [
+        { estado: 'sem_arquivo', de: d('2026-12-01T00:00'), ate: d('2026-12-02T11:45') },
+        { estado: 'normal', de: d('2026-12-02T11:45'), ate: d('2026-12-02T20:16') },
+        { estado: 'sem_arquivo', de: d('2026-12-02T20:16'), ate: d('2026-12-03T11:16') },
+        { estado: 'normal', de: d('2026-12-03T11:16'), ate: d('2026-12-03T13:13') },
+        { estado: 'parado', de: d('2026-12-03T13:13'), ate: d('2026-12-04T05:20') },
+        { estado: 'normal', de: d('2026-12-04T05:20'), ate: d('2026-12-04T09:17') },
+        { estado: 'sem_arquivo', de: d('2026-12-04T09:17'), ate: new Date(agora - 5 * MIN) },
+      ],
+    },
+    [`${L}/LinhaDoIntegrador/controle`]: {
+      comecouEm: d('2026-11-13T16:58'),
+      ultimaPassadaEm: new Date(agora - 5 * MIN),
+      estadoAgora: 'sem_arquivo',
+      ultimoArquivoEm: d('2026-12-04T09:17'),
+      semArquivoPelosLogs: { regra: '2h_uteis_07_21', arquivos: 1281, ate: d('2026-11-28T23:25') },
+      preenchidoPelosLogs: { versao: 2, cargas: 1325, ate: d('2026-11-28T16:50') },
+    },
+  });
+  const quando = (ms) => new Date(ms);
+  const antes = banco.docs.size;
+  const feito = await registrarLinhaDaLoja({ db: banco, lojaId: 'loja-gs', agora, quando });
+  assert.equal(feito.estado, 'sem_arquivo');
+  const controle = () => banco.docs.get(`${L}/LinhaDoIntegrador/controle`);
+  assert.equal(controle().ultimoArquivoEm.getTime(), sp('2026-12-01T16:41'));
+  assert.equal(controle().alertaSemArquivoEm.getTime(), sp('2026-12-01T18:41'));
+  assert.equal(controle().semArquivoPelosLogs.regra, '2h_uteis_07_21_produto');
+  assert.equal(controle().semArquivoPelosLogs.desde.getTime(), sp('2026-11-01T00:00'));
+  const segmentos = () => banco.docs.get(`${L}/LinhaDoIntegrador/2026-12`).segmentos
+    .map((s) => [s.estado, new Date(s.de.getTime() - 3 * H).toISOString().slice(5, 16), new Date(s.ate.getTime() - 3 * H).toISOString().slice(5, 16)]);
+  assert.deepEqual(segmentos(), [
+    ['sem_arquivo', '12-01T00:00', '12-03T13:13'],
+    // O parado (prioridade maior) fica.
+    ['parado', '12-03T13:13', '12-04T05:20'],
+    ['sem_arquivo', '12-04T05:20', '12-07T08:05'],
+  ]);
+  // Nada apagado: so os mesmos documentos.
+  assert.equal(banco.docs.size, antes);
+  // Mais uma promocao nao muda nada; um arquivo de produto volta ao normal.
+  banco.docs.set(`${L}/IntegrationLogs/promoHoje`, cargaDoLinear('promotions', 'REGRASPRECOS', '2026-12-07T08:06'));
+  assert.equal((await registrarLinhaDaLoja({ db: banco, lojaId: 'loja-gs', agora: agora + 5 * MIN, quando })).estado, 'sem_arquivo');
+  assert.equal(controle().ultimoArquivoEm.getTime(), sp('2026-12-01T16:41'));
+  banco.docs.set(`${L}/IntegrationLogs/produtoHoje`, cargaDoLinear('partial', 'PRODUTOSPARCIAL', '2026-12-07T08:12'));
+  banco.docs.set(`${L}/IntegrationStatus/current`, LENDO(agora + 10 * MIN));
+  assert.equal((await registrarLinhaDaLoja({ db: banco, lojaId: 'loja-gs', agora: agora + 10 * MIN, quando })).estado, 'normal');
+  assert.equal(controle().ultimoArquivoEm.getTime(), sp('2026-12-07T08:12'));
+  assert.equal(controle().alertaSemArquivoEm.getTime(), sp('2026-12-07T10:12'));
 });
