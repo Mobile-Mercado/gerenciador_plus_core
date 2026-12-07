@@ -56,6 +56,8 @@ export function funcoesDoApp(featureFlags) {
     .map(([chave, padrao]) => [chave, typeof gravado[chave] === 'boolean' ? gravado[chave] : padrao]));
 }
 
+export const TEXTO_BUSCA_MAXIMO = 60;
+
 export function aparenciaDaHome(gravada) {
   const valor = gravada && typeof gravada === 'object' ? gravada : {};
   const blocos = Object.fromEntries(Object.entries(BLOCOS_DA_HOME).map(([bloco, { maximo, padrao }]) => {
@@ -65,6 +67,8 @@ export function aparenciaDaHome(gravada) {
   return {
     ...blocos,
     preposicaoBusca: PREPOSICOES_DA_BUSCA.includes(valor.preposicaoBusca) ? valor.preposicaoBusca : PREPOSICAO_PADRAO,
+    // Thay, 07/12: texto livre do campo de busca da Home; null usa "Buscar {preposicaoBusca} {nome}...".
+    textoBusca: typeof valor.textoBusca === 'string' && valor.textoBusca.trim() ? valor.textoBusca.trim().slice(0, TEXTO_BUSCA_MAXIMO) : null,
     todasCategorias: ESTILOS_TODAS_CATEGORIAS.includes(valor.todasCategorias) ? valor.todasCategorias : ESTILO_TODAS_CATEGORIAS_PADRAO,
     carregamento: carregamentoDaHome(valor.carregamento),
   };
