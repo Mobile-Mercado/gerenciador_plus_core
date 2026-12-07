@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   BLOCOS_COM_AJUSTES, BLOCOS_DA_HOME, COBRADO_EM, ESTILOS_TODAS_CATEGORIAS, FORMAS_DE_PAGAMENTO, FUNCOES_DO_APP,
-  PREPOSICOES_DA_BUSCA,
+  PREPOSICOES_DA_BUSCA, TEXTO_BUSCA_MAXIMO,
 } from '../../domain/loja/appDoCliente.js';
 
 // Contrato da versao 55 (cola RP-13): o que o Admin e a loja gravam para o app do cliente. Os
@@ -13,6 +13,8 @@ export const appDoClienteSchema = z.object({
   aparenciaHome: z.object({
     ...Object.fromEntries(Object.entries(BLOCOS_DA_HOME).map(([bloco, { maximo }]) => [bloco, z.number().int().min(1).max(maximo).optional()])),
     preposicaoBusca: z.enum(PREPOSICOES_DA_BUSCA).optional(),
+    // Thay, 07/12: texto livre do campo de busca; null volta ao texto com a preposicao.
+    textoBusca: z.string().trim().max(TEXTO_BUSCA_MAXIMO).nullable().optional(),
     // Cola do Thay B57-61: estilo da tela "Todas as categorias".
     todasCategorias: z.enum(ESTILOS_TODAS_CATEGORIAS).optional(),
     // Cola do Thay (04/12), item 6: animacao de carregamento da galeria, ou null para o spinner.

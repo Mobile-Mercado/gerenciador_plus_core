@@ -39,7 +39,7 @@ test('app do cliente: padroes do contrato (so Resumo do mes ligado; Home 2, 2, 2
   assert.deepEqual(await app.ler('loja-1'), {
     lojaId: 'loja-1',
     featureFlags: { retirada: false, substituicao: false, resumoDoMes: true, cuponsFiscais: true },
-    aparenciaHome: { topo: 2, meio: 3, fim: 2, rodape: 2, preposicaoBusca: 'no', todasCategorias: 'janela', carregamento: { animacaoUrl: null } },
+    aparenciaHome: { topo: 2, meio: 3, fim: 2, rodape: 2, preposicaoBusca: 'no', textoBusca: null, todasCategorias: 'janela', carregamento: { animacaoUrl: null } },
     // Cola B56-08: modelo e ajustes finais de cada bloco, como gravados; sem gravacao, null.
     ajustesDaHome: { topoModelo: null, topoAjustes: null, meioModelo: null, meioAjustes: null, fimModelo: null, fimAjustes: null },
   });
@@ -53,7 +53,7 @@ test('app do cliente: cada chave gravada sozinha; promotions, banners e allBanne
   // Cola B56-08: trocar o Fim grava tambem o modelo (nenhum) e os ajustes finais do Fim 4 (tabela B1).
   const fim4 = { larguraCards: 136, espacoCards: 8, tamanhoTitulo: 21 };
   assert.deepEqual(loja.aparenciaHome, { fim: 4, fimModelo: null, fimAjustes: fim4, rodape: 1, preposicaoBusca: 'na' });
-  assert.deepEqual(resultado.app.aparenciaHome, { topo: 2, meio: 2, fim: 4, rodape: 1, preposicaoBusca: 'na', todasCategorias: 'janela', carregamento: { animacaoUrl: null } });
+  assert.deepEqual(resultado.app.aparenciaHome, { topo: 2, meio: 2, fim: 4, rodape: 1, preposicaoBusca: 'na', textoBusca: null, todasCategorias: 'janela', carregamento: { animacaoUrl: null } });
   assert.deepEqual(resultado.antes, {
     'featureFlags.retirada': false, 'featureFlags.resumoDoMes': true, 'aparenciaHome.fim': 2, 'aparenciaHome.fimModelo': null, 'aparenciaHome.fimAjustes': null,
     'aparenciaHome.rodape': 2, 'aparenciaHome.preposicaoBusca': 'no',
@@ -217,9 +217,14 @@ test('rota do Admin /app-do-cliente: so booleanos nos interruptores e os blocos 
     assert.equal((await chamar('PATCH', caminho, null, { aparenciaHome: { fim: 5 } })).status, 400);
     assert.equal((await chamar('PATCH', caminho, null, { aparenciaHome: { rodape: 3 } })).status, 400);
     assert.equal((await chamar('PATCH', caminho, null, { aparenciaHome: { preposicaoBusca: 'pelo' } })).status, 400);
+    assert.equal((await chamar('PATCH', caminho, null, { aparenciaHome: { textoBusca: 'x'.repeat(61) } })).status, 400, 'texto da busca ate 60');
+    const texto = await chamar('PATCH', caminho, null, { aparenciaHome: { textoBusca: '  O que você procura?  ' } });
+    assert.equal((await texto.json()).data.aparenciaHome.textoBusca, 'O que você procura?');
+    assert.equal(banco.dados(LOJA).aparenciaHome.textoBusca, 'O que você procura?');
+    await chamar('PATCH', caminho, null, { aparenciaHome: { textoBusca: null } });
     const ok = await chamar('PATCH', caminho, null, { featureFlags: { substituicao: true }, aparenciaHome: { topo: 3, fim: 4 } });
     assert.equal(ok.status, 200);
-    assert.deepEqual((await ok.json()).data.aparenciaHome, { topo: 3, meio: 2, fim: 4, rodape: 2, preposicaoBusca: 'no', todasCategorias: 'janela', carregamento: { animacaoUrl: null } });
+    assert.deepEqual((await ok.json()).data.aparenciaHome, { topo: 3, meio: 2, fim: 4, rodape: 2, preposicaoBusca: 'no', textoBusca: null, todasCategorias: 'janela', carregamento: { animacaoUrl: null } });
     assert.equal(banco.dados(LOJA).featureFlags.substituicao, true);
     assert.equal((await (await chamar('GET', caminho)).json()).data.featureFlags.substituicao, true);
   });
@@ -463,4 +468,13 @@ test('RP-58: valor nao booleano e outras chaves recusados (400), nada gravado', 
     assert.deepEqual(banco.dados(LOJA).featureFlags, FLAGS_ANTES);
     assert.equal('aparenciaHome' in banco.dados(LOJA), false);
   });
+});
+
+test('Thay, 07/12: textoBusca livre, sem espacos nas pontas; vazio, ausente ou de outro tipo e null', async () => {
+  const { aparenciaDaHome } = await import('../src/domain/loja/appDoCliente.js');
+  assert.equal(aparenciaDaHome({ textoBusca: '  O que você procura?  ' }).textoBusca, 'O que você procura?');
+  assert.equal(aparenciaDaHome({ textoBusca: '   ' }).textoBusca, null);
+  assert.equal(aparenciaDaHome({ textoBusca: 5 }).textoBusca, null);
+  assert.equal(aparenciaDaHome({}).textoBusca, null);
+  assert.equal(aparenciaDaHome({ textoBusca: 'x'.repeat(80) }).textoBusca.length, 60);
 });
