@@ -437,6 +437,24 @@
       ]
     },
     {
+      "collectionGroup": "PurchaseRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "clientId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "companyReference",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "AcoesEquipe",
       "queryScope": "COLLECTION",
       "fields": [
