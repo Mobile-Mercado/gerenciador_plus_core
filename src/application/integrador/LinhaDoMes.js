@@ -41,8 +41,24 @@ export class LinhaDoMes {
     const controle = typeof this.repositorio.lerControle === 'function' ? await this.repositorio.lerControle({ lojaId }) : null;
     const em = emIso(controle?.ultimaPassadaEm);
     const recente = em && agora.getTime() - Date.parse(em) <= VALIDADE_DO_ESTADO_MS && Date.parse(em) <= agora.getTime() + 60 * 1000;
-    if (!recente || !ESTADOS.has(controle.estadoAgora)) return { estado: null, desde: null, em };
+    if (!recente || !ESTADOS.has(controle.estadoAgora)) return { estado: null, desde: null, em, produtos: null, promocoes: null };
     const desde = controle.estadoAgora === 'sem_arquivo' ? emIso(controle.ultimoArquivoEm) : null;
-    return { estado: controle.estadoAgora, desde, em };
+    return {
+      estado: controle.estadoAgora,
+      desde,
+      em,
+      // Cola 117: caixa de status. Hora de CHEGADA do ultimo arquivo de produto e do ultimo de promocao
+      // (gravadas pela funcao da linha) e se ja passaram 2 h uteis sem arquivo novo (regra da Cola 104).
+      produtos: chegada(controle.produtosRecebidosEm, controle.produtosAlertaEm, agora),
+      promocoes: chegada(controle.promocoesRecebidasEm, controle.promocoesAlertaEm, agora),
+    };
   }
+}
+
+// { recebidosEm, alerta } de um tipo de arquivo; sem nenhum recebido, null.
+function chegada(recebidos, alertaEm, agora) {
+  const recebidosEm = emIso(recebidos);
+  if (!recebidosEm) return null;
+  const alerta = emIso(alertaEm);
+  return { recebidosEm, alerta: Boolean(alerta) && agora.getTime() >= Date.parse(alerta) };
 }

@@ -410,3 +410,34 @@ test('Cola 110: G&S com promocao ate 04/12 e produto so ate 01/12 16:41 vira "se
   assert.equal(controle().ultimoArquivoEm.getTime(), sp('2026-12-07T08:12'));
   assert.equal(controle().alertaSemArquivoEm.getTime(), sp('2026-12-07T10:12'));
 });
+
+// Cola 117, item 2: o controle guarda a hora de CHEGADA (receivedAt) do ultimo arquivo de produto e do
+// ultimo de promocao, e quando cada um atinge 2 h uteis sem arquivo novo, para a caixa de status da aba
+// Integrador. A hora do nome do arquivo nao entra. Falha com o codigo de antes (os campos nao existiam).
+test('Cola 117: hora de chegada do ultimo produto e da ultima promocao, com o alerta de 2 h uteis de cada um', async () => {
+  const { FirestoreEmMemoria } = await import('../test/apoio/firestoreEmMemoria.js');
+  const L = 'estabelecimentos/loja-c';
+  const agora = sp('2026-12-04T10:00');
+  const banco = new FirestoreEmMemoria({
+    [`${L}/IntegrationStatus/current`]: LENDO(agora),
+    // Produto de 01/12 16:41 (nome) que so chegou em 02/12 11:45; promocao de 04/12 09:17 que chegou 09:18.
+    [`${L}/IntegrationLogs/p1`]: cargaDoLinear('partial', 'PRODUTOSPARCIAL', '2026-12-01T16:41', '2026-12-02T11:45'),
+    [`${L}/IntegrationLogs/r1`]: cargaDoLinear('promotions', 'REGRASPRECOS', '2026-12-04T09:17', '2026-12-04T09:18'),
+  });
+  const quando = (ms) => new Date(ms);
+  await registrarLinhaDaLoja({ db: banco, lojaId: 'loja-c', agora, quando });
+  const controle = () => banco.docs.get(`${L}/LinhaDoIntegrador/controle`);
+  const chegou = (diaHora) => sp(diaHora) + MIN + 5000; // receivedAt de cargaDoLinear
+  assert.equal(controle().produtosRecebidosEm.getTime(), chegou('2026-12-02T11:45'));
+  assert.equal(controle().produtosAlertaEm.getTime(), chegou('2026-12-02T13:45'));
+  assert.equal(controle().promocoesRecebidasEm.getTime(), chegou('2026-12-04T09:18'));
+  assert.equal(controle().promocoesAlertaEm.getTime(), chegou('2026-12-04T11:18'));
+  // A barra continua pela hora do nome (Cola 110): nao muda.
+  assert.equal(controle().ultimoArquivoEm.getTime(), sp('2026-12-01T16:41'));
+  // Nova promocao: so a de promocoes anda; produto igual.
+  banco.docs.set(`${L}/IntegrationLogs/r2`, cargaDoLinear('promotions', 'REGRASPRECOS', '2026-12-04T10:02', '2026-12-04T10:03'));
+  banco.docs.set(`${L}/IntegrationStatus/current`, LENDO(agora + 5 * MIN));
+  await registrarLinhaDaLoja({ db: banco, lojaId: 'loja-c', agora: agora + 5 * MIN, quando });
+  assert.equal(controle().promocoesRecebidasEm.getTime(), chegou('2026-12-04T10:03'));
+  assert.equal(controle().produtosRecebidosEm.getTime(), chegou('2026-12-02T11:45'));
+});

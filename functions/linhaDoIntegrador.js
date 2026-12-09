@@ -339,13 +339,45 @@ async function cargasDesde({ db, lojaId, desde, quando }) {
 // ultimas cargas, e 20 promocoes seguidas escondiam o produto). Com a regravacao, vem das cargas dela;
 // senao, a do controle mais as cargas que chegaram desde a passada anterior. Sem nenhuma das duas, as
 // cargas dos ultimos 15 dias.
-async function ultimoArquivoDeProduto({ db, lojaId, controle, inicio, agora, quando, cargasDaRegravacao = null }) {
-  if (cargasDaRegravacao) return ultimoArquivoDasCargas(cargasDaRegravacao, agora);
-  const guardado = emMs(controle?.ultimoArquivoEm);
-  const desde = guardado === null ? agora - DIAS_DOS_LOGS * DIA : Math.min(inicio ?? agora, agora) - FOLGA_DAS_CARGAS_MS;
-  const novo = ultimoArquivoDasCargas(await cargasDesde({ db, lojaId, desde, quando }), agora);
-  if (guardado === null) return novo;
-  return novo === null ? guardado : Math.max(guardado, novo);
+// Cola 117: tambem a hora de CHEGADA (receivedAt; sem ela, a leitura) do ultimo arquivo de produto e
+// do ultimo de promocao, para a caixa de status da aba Integrador. Uma leitura so das cargas por
+// passada para as tres horas.
+function ehArquivoDePromocao(carga) {
+  const tipo = carga?.kind;
+  if (typeof tipo === 'string' && tipo) return tipo === 'promotions';
+  return /REGRAS/i.test(typeof carga?.fileName === 'string' ? carga.fileName : '');
+}
+
+function chegadaDaCarga(carga) {
+  return emMs(carga?.receivedAt) ?? emMs(carga?.startedAt);
+}
+
+function ultimaChegada(cargas, filtro, ate) {
+  const horas = cargas.filter(filtro).map(chegadaDaCarga).filter((ms) => ms !== null && ms <= ate);
+  return horas.length ? Math.max(...horas) : null;
+}
+
+const maior = (a, b) => (a === null ? b : b === null ? a : Math.max(a, b));
+
+async function ultimasHorasDosArquivos({ db, lojaId, controle, inicio, agora, quando, cargasDaRegravacao = null }) {
+  const guardados = {
+    ultimo: cargasDaRegravacao ? null : emMs(controle?.ultimoArquivoEm),
+    produtos: emMs(controle?.produtosRecebidosEm),
+    promocoes: emMs(controle?.promocoesRecebidasEm),
+  };
+  let cargas = cargasDaRegravacao;
+  if (!cargas) {
+    // Na primeira passada depois da Cola 117 (sem chegadasConferidas), as horas de chegada vem dos 15 dias;
+    // depois, so das cargas novas (loja sem promocao nao rele os 15 dias a cada passada).
+    const faltaAlguma = guardados.ultimo === null || controle?.chegadasConferidas !== true;
+    const desde = faltaAlguma ? agora - DIAS_DOS_LOGS * DIA : Math.min(inicio ?? agora, agora) - FOLGA_DAS_CARGAS_MS;
+    cargas = await cargasDesde({ db, lojaId, desde, quando });
+  }
+  return {
+    ultimo: maior(guardados.ultimo, ultimoArquivoDasCargas(cargas, agora)),
+    produtos: maior(guardados.produtos, ultimaChegada(cargas, ehArquivoDeProduto, agora)),
+    promocoes: maior(guardados.promocoes, ultimaChegada(cargas, ehArquivoDePromocao, agora)),
+  };
 }
 
 // Comeco do mes anterior ao de `agora` (Sao Paulo): a regravacao da Cola 110 refaz os dois meses.
@@ -403,7 +435,8 @@ async function registrarLinhaDaLoja({ db, lojaId, agora = Date.now(), quando }) 
   // Cola 104, item 2: os trechos provados ficam por cima de tudo em toda passada.
   const provados = trechosProvados(controle);
   if (inicio === null || inicio > agora) inicio = agora;
-  const ultimo = await ultimoArquivoDeProduto({ db, lojaId, controle, inicio, agora, quando, cargasDaRegravacao });
+  const horas = await ultimasHorasDosArquivos({ db, lojaId, controle, inicio, agora, quando, cargasDaRegravacao });
+  const ultimo = horas.ultimo;
   const passada = pinturasDaPassada({ agora, inicio, comeco, status, ultimaCargaEm: ultimo });
   pinturas.push(...passada.pinturas);
   const meses = await gravarPinturas({
@@ -420,6 +453,13 @@ async function registrarLinhaDaLoja({ db, lojaId, agora = Date.now(), quando }) 
     // Cola 110, item 2: quando a parada atinge as 2 h uteis (o push "Integrador sem atualizar o
     // catalogo" sai a partir daqui). Sem arquivo de produto conhecido, null.
     alertaSemArquivoEm: ultimo === null ? null : quando(alertaSemArquivoEm(ultimo)),
+    // Cola 117: caixa de status da aba Integrador. Hora de chegada do ultimo arquivo de produto e do
+    // ultimo de promocao, e quando cada um atinge 2 h uteis sem arquivo novo (regra da Cola 104).
+    produtosRecebidosEm: horas.produtos === null ? null : quando(horas.produtos),
+    produtosAlertaEm: horas.produtos === null ? null : quando(alertaSemArquivoEm(horas.produtos)),
+    promocoesRecebidasEm: horas.promocoes === null ? null : quando(horas.promocoes),
+    promocoesAlertaEm: horas.promocoes === null ? null : quando(alertaSemArquivoEm(horas.promocoes)),
+    chegadasConferidas: true,
     ...(preenchido ? { preenchidoPelosLogs: preenchido } : {}),
     ...(regravado ? { semArquivoPelosLogs: regravado } : {}),
   }, { merge: true });
@@ -439,6 +479,7 @@ module.exports = {
   VERSAO_DO_PREENCHIMENTO,
   alertaSemArquivoEm,
   comecoDoMesAnterior,
+  ehArquivoDePromocao,
   ehArquivoDeProduto,
   emMs,
   horaDoArquivo,

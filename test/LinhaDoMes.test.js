@@ -95,6 +95,8 @@ test('Cola 104: GET /api/integrador/agora devolve o estado da funcao e a hora do
   const semArquivo = controle({ ultimaPassadaEm: d('2026-11-28T14:55:00Z'), estadoAgora: 'sem_arquivo', ultimoArquivoEm: d('2026-11-28T12:42:00Z') });
   assert.deepEqual(await semArquivo.estadoAgora({ lojaId: 'loja-1' }), {
     estado: 'sem_arquivo', desde: '2026-11-28T12:42:00.000Z', em: '2026-11-28T14:55:00.000Z',
+    // Cola 117: sem as horas de chegada gravadas, os blocos vem vazios.
+    produtos: null, promocoes: null,
   });
   // Normal ou parado: sem hora.
   assert.equal((await controle({ ultimaPassadaEm: d('2026-11-28T14:55:00Z'), estadoAgora: 'normal', ultimoArquivoEm: d('2026-11-28T14:50:00Z') })
@@ -118,4 +120,22 @@ test('Cola 104: GET /api/integrador/agora devolve o estado da funcao e a hora do
     servidor.closeAllConnections();
     servidor.close();
   }
+});
+
+// Cola 117, item 2: caixa de status. /agora devolve a hora de CHEGADA do ultimo arquivo de produto e do
+// ultimo de promocao (gravadas pela funcao da linha) e se cada um ja passou 2 h uteis sem arquivo novo.
+// Falha com o codigo de antes (estadoAgora nao devolvia produtos nem promocoes).
+test('Cola 117: /agora devolve produtos e promocoes com a hora de chegada e o alerta de 2 h uteis', async () => {
+  const linha = new LinhaDoMes({
+    repositorio: new FirestoreLinhaDoMesRepository({ firestore: new FirestoreEmMemoria({ [`${L}/controle`]: {
+      ultimaPassadaEm: d('2026-11-28T14:55:00Z'), estadoAgora: 'sem_arquivo', ultimoArquivoEm: d('2026-11-28T12:42:00Z'),
+      // Produto chegou 12:43 (alerta 14:43, ja passou): amarelo. Promocao chegou 14:13 (alerta 16:13): normal.
+      produtosRecebidosEm: d('2026-11-28T12:43:10Z'), produtosAlertaEm: d('2026-11-28T14:43:10Z'),
+      promocoesRecebidasEm: d('2026-11-28T14:13:00Z'), promocoesAlertaEm: d('2026-11-28T16:13:00Z'),
+    } }) }),
+    clock: () => AGORA,
+  });
+  const agora = await linha.estadoAgora({ lojaId: 'loja-1' });
+  assert.deepEqual(agora.produtos, { recebidosEm: '2026-11-28T12:43:10.000Z', alerta: true });
+  assert.deepEqual(agora.promocoes, { recebidosEm: '2026-11-28T14:13:00.000Z', alerta: false });
 });
