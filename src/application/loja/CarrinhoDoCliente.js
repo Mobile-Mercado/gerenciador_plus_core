@@ -27,11 +27,49 @@ export function achaNaBusca(cliente, busca) {
   return semAcentoNaBusca(cliente.nome).includes(texto) || String(cliente.email || '').toLowerCase().includes(texto);
 }
 
+// Thay, 09/12: coluna "Sem abrir o app" da tela Clientes. A ultima atividade vem do Firebase Auth
+// (lastRefreshTime: o token renovado ao abrir o app com a conta, vale a cada hora; sem ele, o
+// lastSignInTime). Dias de calendario em Brasilia: 0 e hoje. Sem conta no Auth, null.
+const BRASILIA_MS = -3 * 3600000;
+const LOTE_DO_AUTH = 100;
+export const MAXIMO_POR_CONSULTA_SEM_ABRIR = 100;
+export function diasSemAbrir(ultimaAtividade, agora = Date.now()) {
+  const quando = paraData(ultimaAtividade);
+  if (!quando) return null;
+  const dia = (ms) => Math.floor((ms + BRASILIA_MS) / 86400000);
+  return Math.max(0, dia(agora) - dia(quando.getTime()));
+}
+
 export class CarrinhoDoCliente {
-  constructor({ firestore, agora = () => Date.now() }) {
+  constructor({ firestore, auth = null, agora = () => Date.now() }) {
     this.firestore = firestore;
+    this.auth = auth;
     this.agora = agora;
     this.guardados = new Map();
+  }
+
+  // Thay, 09/12: dias sem abrir o app de ate 100 clientes da loja (a pagina da tela). So de quem e
+  // cliente desta loja (a mesma base da tela); os outros ids ficam de fora. { userId: dias ou null }.
+  async semAbrirOApp(lojaId, userIds = []) {
+    const pedidos = [...new Set(userIds.map(String).filter(Boolean))].slice(0, MAXIMO_POR_CONSULTA_SEM_ABRIR);
+    if (!pedidos.length || !this.auth) return {};
+    const daLoja = new Set((await this.todosDaLoja(lojaId)).map((cliente) => cliente.userId));
+    const ids = pedidos.filter((id) => daLoja.has(id));
+    if (!ids.length) return {};
+    const usuarios = await this.firestore.getAll(...ids.map((id) => this.firestore.collection('Users').doc(id)));
+    const uidPorId = new Map();
+    usuarios.forEach((usuario) => {
+      const uid = usuario.exists ? String(usuario.data()?.userAuthId || '').trim() : '';
+      if (uid) uidPorId.set(usuario.id, uid);
+    });
+    const uids = [...new Set(uidPorId.values())];
+    const atividadePorUid = new Map();
+    for (let inicio = 0; inicio < uids.length; inicio += LOTE_DO_AUTH) {
+      const { users = [] } = await this.auth.getUsers(uids.slice(inicio, inicio + LOTE_DO_AUTH).map((uid) => ({ uid })));
+      users.forEach((usuario) => atividadePorUid.set(usuario.uid, usuario.metadata?.lastRefreshTime || usuario.metadata?.lastSignInTime || null));
+    }
+    const agora = this.agora();
+    return Object.fromEntries(ids.map((id) => [id, diasSemAbrir(atividadePorUid.get(uidPorId.get(id)), agora)]));
   }
 
   // Quem tem cadastro e nunca fez pedido nesta loja: no app proprio da loja (Users.whitelabelId da marca),
