@@ -204,7 +204,7 @@ const app = createApp({
   }),
   manageCatalogoPadrao,
   catalogoDaLoja,
-  carrinhoDoCliente: new CarrinhoDoCliente({ firestore }),
+  carrinhoDoCliente: new CarrinhoDoCliente({ firestore, auth: firebaseAuth }),
   platformAdminRepository,
   adminAuditMiddleware: createAdminAuditMiddleware({ firestore }),
   sugestoesDosClientes: new SugestoesDosClientes({ firestore }),

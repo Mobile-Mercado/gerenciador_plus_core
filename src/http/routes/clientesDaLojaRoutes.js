@@ -10,6 +10,12 @@ export function createClientesDaLojaRoutes({ carrinhoDoCliente, requirePermissio
     const { establishmentId } = await accountForRequest(request);
     response.json({ data: await carrinhoDoCliente.semCompra(establishmentId) });
   }));
+  // Thay, 09/12: coluna "Sem abrir o app", so da pagina mostrada (ate 100 clientes por consulta).
+  router.post('/sem-abrir', requirePermission('clients.view'), asyncHandler(async (request, response) => {
+    const { establishmentId } = await accountForRequest(request);
+    const userIds = Array.isArray(request.body?.userIds) ? request.body.userIds.filter((id) => typeof id === 'string' && id.length <= 128) : [];
+    response.json({ data: await carrinhoDoCliente.semAbrirOApp(establishmentId, userIds) });
+  }));
   router.get('/:clienteId/carrinho', requirePermission('clients.view'), asyncHandler(async (request, response) => {
     const { establishmentId } = await accountForRequest(request);
     response.json({ data: await carrinhoDoCliente.doCliente(establishmentId, request.params.clienteId) });

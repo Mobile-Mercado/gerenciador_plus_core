@@ -81,3 +81,38 @@ test('todos da loja: quem comprou e quem nunca comprou, uma vez cada; busca por 
   assert.equal(achaNaBusca(ana, 'outra'), false);
   assert.equal(achaNaBusca(ana, '123'), false);
 });
+
+// Thay, 09/12: coluna "Sem abrir o app". Falha com o codigo de antes: nao havia o metodo.
+test('sem abrir o app: dias em Brasilia pelo lastRefreshTime (ou lastSignInTime), so clientes da loja, em lotes de 100', async () => {
+  const { diasSemAbrir } = await import('../src/application/loja/CarrinhoDoCliente.js');
+  const agora = Date.parse('2026-12-09T15:00:00Z'); // 12:00 em Brasilia
+  assert.equal(diasSemAbrir('2026-12-09T03:00:00Z', agora), 0, 'meia-noite de hoje em Brasilia');
+  assert.equal(diasSemAbrir('2026-12-09T02:59:00Z', agora), 1, '23:59 de ontem em Brasilia');
+  assert.equal(diasSemAbrir('Mon, 07 Dec 2026 20:00:00 GMT', agora), 2, 'formato do Auth');
+  assert.equal(diasSemAbrir(null, agora), null);
+  assert.equal(diasSemAbrir('lixo', agora), null);
+
+  const banco = new FirestoreEmMemoria({
+    'estabelecimentos/loja-1': { name: 'L1' },
+    'estabelecimentos/loja-1/ResumoClientes/00': { clientes: { a: { userId: 'u-a', nome: 'A' }, b: { userId: 'u-b', nome: 'B' }, c: { userId: 'u-c', nome: 'C' }, d: { userId: 'u-d', nome: 'D' } } },
+    'Users/u-a': { userAuthId: 'auth-a' },
+    'Users/u-b': { userAuthId: 'auth-b' },
+    'Users/u-c': {},
+    'Users/u-fora': { userAuthId: 'auth-fora' },
+  });
+  const chamadas = [];
+  const auth = {
+    getUsers: async (ids) => {
+      chamadas.push(ids.length);
+      const metadados = { 'auth-a': { lastRefreshTime: '2026-12-09T13:00:00Z', lastSignInTime: '2026-11-01T00:00:00Z' }, 'auth-b': { lastRefreshTime: null, lastSignInTime: '2026-11-20T12:00:00Z' }, 'auth-fora': { lastRefreshTime: '2026-12-09T13:00:00Z' } };
+      return { users: ids.filter(({ uid }) => metadados[uid]).map(({ uid }) => ({ uid, metadata: metadados[uid] })) };
+    },
+  };
+  const servico = new CarrinhoDoCliente({ firestore: banco, auth, agora: () => agora });
+  assert.deepEqual(await servico.semAbrirOApp('loja-1', ['u-a', 'u-b', 'u-c', 'u-d', 'u-fora', 'u-a']), { 'u-a': 0, 'u-b': 19, 'u-c': null, 'u-d': null });
+  assert.deepEqual(chamadas, [2], 'so os uids que existem, uma chamada');
+  assert.deepEqual(await servico.semAbrirOApp('loja-1', ['u-fora']), {}, 'cliente de outra loja fica de fora');
+  assert.deepEqual(await new CarrinhoDoCliente({ firestore: banco, agora: () => agora }).semAbrirOApp('loja-1', ['u-a']), {}, 'sem Auth, nada');
+  const rotas = readFileSync(new URL('../src/http/routes/clientesDaLojaRoutes.js', import.meta.url), 'utf8');
+  assert.match(rotas, /router\.post\('\/sem-abrir', requirePermission\('clients\.view'\)/);
+});
