@@ -81,7 +81,8 @@ const {
   avisoDeMensagem,
   avisoDePedidoCancelado,
 } = require('./avisos');
-const { avisarPedidoDeCupomUmaVez } = require('./avisoDeCupom');
+const { avisarPedidoDeCupomUmaVez, enviarAoAppDoLojista } = require('./avisoDeCupom');
+const { avisarEntregaNaoFeitaUmaVez } = require('./avisoDeEntregaNaoFeita');
 const { avisarComputadorRecusadoUmaVez } = require('./integradorRecusado');
 const { ORIGEM: ORIGEM_DA_PROMOCAO_VENCIDA, removerPromocoesVencidasDaLoja } = require('./promocaoVencida');
 const { ORIGEM: ORIGEM_DAS_SESSOES_WEB, limparSessoesSemUsoDaLoja } = require('./sessoesWeb');
@@ -720,6 +721,41 @@ exports.avisarPedidoCancelado = onDocumentUpdated(
       await enviarAvisoParaLoja({ companyId, ...aviso, origem: 'avisarPedidoCancelado' });
     } catch (error) {
       console.error('[avisarPedidoCancelado] Falha ao avisar cancelamento', {
+        orderId: event.params.orderId,
+        error,
+      });
+    } finally {
+      await esperarContagens();
+    }
+  },
+);
+
+// Cola AUD-01, item A32: o entregador enviou "Nao consegui entregar" pela pagina do link (a rota
+// /api/entrega/nao-entregue do Core grava entregaNaoFeita no pedido). A loja recebe o aviso no App
+// Gerenciador e no navegador do gerenciador web; regras e texto em avisoDeEntregaNaoFeita.js.
+exports.avisarEntregaNaoFeita = onDocumentUpdated(
+  'PurchaseRequests/{orderId}',
+  async (event) => {
+    try {
+      const antes = event.data?.before?.data() || {};
+      const depois = event.data?.after?.data() || {};
+      if (!depois.entregaNaoFeita) return;
+      const contar = (contagem) => contarSemEsperar(gravarResultadoDosEnvios({
+        db,
+        FieldValue: admin.firestore.FieldValue,
+        ...contagem,
+      }));
+      await avisarEntregaNaoFeitaUmaVez({
+        db,
+        FieldValue: admin.firestore.FieldValue,
+        antes,
+        depois,
+        pedidoId: event.params.orderId,
+        enviarAoApp: (aviso) => enviarAoAppDoLojista({ db, messaging: admin.messaging(), contar, ...aviso, origem: 'avisarEntregaNaoFeita' }),
+        enviarAvisoParaLoja,
+      });
+    } catch (error) {
+      console.error('[avisarEntregaNaoFeita] Falha ao avisar a entrega nao feita', {
         orderId: event.params.orderId,
         error,
       });
