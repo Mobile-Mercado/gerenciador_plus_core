@@ -62,10 +62,10 @@ test('remove campos de autenticacao e outros dados internos do perfil do cliente
     internalFlag: true,
   });
 
+  // AUD-01 A8: segmento sai tambem (era um so para todas as lojas).
   assert.deepEqual(data, {
     name: 'Cliente',
     phone: '27999999999',
-    segmento: 'Fiel',
   });
 });
 

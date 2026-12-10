@@ -105,7 +105,7 @@ const MAPAS_DE_PAGAMENTO = ['paymentGateway', 'safrapay'];
 // Caminhos dentro de safrapay que o painel publicado grava pelo proxy. Leitura de 28/10/2026
 // (web origin/main 6c25a72): nenhum. Entra aqui so o que o painel passar a gravar.
 const SAFRAPAY_LIBERADO_AO_PAINEL = new Set();
-const USER_UPDATE_FIELDS = new Set(['segmento', 'isTestAccount']);
+const USER_UPDATE_FIELDS = new Set(['isTestAccount']);
 const BOOLEAN_MUTATION_FIELDS = new Set(['isTest', 'isTestAccount']);
 const CHAT_UPDATE_FIELDS = new Set(['lastMessage', 'updatedAt']);
 const SAFE_USER_FIELDS = new Set([
@@ -116,7 +116,6 @@ const SAFE_USER_FIELDS = new Set([
   'phone',
   'telefone',
   'image',
-  'segmento',
   'isTestAccount',
   // Como a pessoa entrou na conta, gravado pela syncLoginProvidersNightly. Leitura so.
   'provedoresDeLogin',

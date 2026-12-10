@@ -44,7 +44,7 @@ const {
   TOTAL_DE_BLOCOS,
   cadastroMudou,
   recalcularCliente,
-  segmentoDoCliente,
+  segmentosQueMudaram,
 } = require('./resumoClientes');
 const { atualizarResumoDoPedido } = require('./resumoPedidos');
 const {
@@ -1319,7 +1319,7 @@ exports.listStoreCustomersNightly = onSchedule(
   },
 );
 
-// Segmento de cada cliente, pela regua do painel, em Users.segmento e no bloco do resumo.
+// Segmento de cada cliente, pela regua do painel, so no bloco do resumo da loja (AUD-01 A8).
 // Roda de madrugada porque o segmento depende do LTV medio da loja e dos dias desde a
 // ultima compra, que mudam sem nenhum pedido novo.
 exports.segmentarClientesNightly = onSchedule(
@@ -1364,26 +1364,12 @@ exports.segmentarClientesNightly = onSchedule(
             Object.entries(bloco.exists ? bloco.get('clientes') || {} : {})
               .map(([chave, resumo]) => ({ bloco: bloco.ref, chave, resumo }))
           ));
-          const ltvMedio = clientes.length
-            ? clientes.reduce((soma, { resumo }) => soma + (Number(resumo.ltv) || 0), 0) / clientes.length
-            : 0;
+          const blocoDaChave = new Map(clientes.map(({ chave, bloco }) => [chave, bloco]));
 
+          // AUD-01 A8: so no bloco do resumo desta loja; Users nao recebe segmento.
           let mudaram = 0;
-          let semCadastro = 0;
-          for (const { bloco, chave, resumo } of clientes) {
-            const segmento = segmentoDoCliente({ resumo, ltvMedio, agora });
-            if (segmento === resumo.segmento) continue;
-            if (resumo.userId) {
-              try {
-                await db.collection('Users').doc(resumo.userId).update({ segmento });
-              } catch (error) {
-                // NOT_FOUND: cliente sem documento em Users. Nao cria; o bloco segue com o segmento.
-                if (error?.code !== 5) throw error;
-                semCadastro += 1;
-                console.log('[segmentarClientesNightly] Cliente sem Users', { establishmentId, userId: resumo.userId });
-              }
-            }
-            await bloco.set({ clientes: { [chave]: { segmento } } }, { merge: true });
+          for (const { chave, segmento } of segmentosQueMudaram({ clientes, agora })) {
+            await blocoDaChave.get(chave).set({ clientes: { [chave]: { segmento } } }, { merge: true });
             mudaram += 1;
           }
           // Uma marca por loja, so quando algum segmento mudou: a tela Clientes rele os blocos.
@@ -1396,9 +1382,9 @@ exports.segmentarClientesNightly = onSchedule(
             });
           }
 
-          report.push({ establishmentId, clientes: clientes.length, mudaram, semCadastro });
+          report.push({ establishmentId, clientes: clientes.length, mudaram });
           await registrarNoite(snapshot.ref, 'segmentarClientesNightly', {
-            dados: { clientes: clientes.length, segmentosMudaram: mudaram, semCadastro },
+            dados: { clientes: clientes.length, segmentosMudaram: mudaram },
           });
         } catch (error) {
           console.error('[segmentarClientesNightly] Falha na loja', { establishmentId, error });
