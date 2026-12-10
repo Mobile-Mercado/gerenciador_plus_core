@@ -336,8 +336,10 @@ function segmentoDoCliente({ resumo, ltvMedio, agora = new Date() }) {
 // mudou. clientes: [{ chave, resumo }] dos blocos da loja. AUD-01 A8: o segmento fica so no bloco do
 // resumo desta loja; Users nao recebe segmento (era um so para todas as lojas).
 function segmentosQueMudaram({ clientes = [], agora = new Date() }) {
-  const ltvMedio = clientes.length
-    ? clientes.reduce((soma, { resumo }) => soma + (Number(resumo.ltv) || 0), 0) / clientes.length
+  // AUD-01 A6: o LTV medio da loja nao conta a conta de teste (como na tela Clientes).
+  const contam = clientes.filter(({ resumo }) => resumo?.contaDeTeste !== true);
+  const ltvMedio = contam.length
+    ? contam.reduce((soma, { resumo }) => soma + (Number(resumo.ltv) || 0), 0) / contam.length
     : 0;
   return clientes
     .map(({ chave, resumo }) => ({ chave, segmento: segmentoDoCliente({ resumo, ltvMedio, agora }), antes: resumo.segmento }))

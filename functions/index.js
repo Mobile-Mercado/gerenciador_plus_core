@@ -47,6 +47,7 @@ const {
   segmentosQueMudaram,
 } = require('./resumoClientes');
 const { atualizarResumoDoPedido } = require('./resumoPedidos');
+const { espelharContaDeTesteNoPedido } = require('./contaDeTeste');
 const {
   RegistroInvalido,
   gravarTentativas,
@@ -305,6 +306,23 @@ exports.marcarMensagemDoAgenteNoMarcador = onDocumentCreated(
         userId: event.params.userId,
         conversationId: event.params.conversationId,
         messageId: event.params.messageId,
+        error,
+      });
+    }
+  },
+);
+
+// AUD-01 A6: pedido novo de conta de teste (Users/{cliente}.isTestAccount) recebe isTestAccount, como o
+// painel grava nos pedidos que a conta ja tinha. A gravacao dispara de novo os resumos, que tiram o
+// pedido de todos os numeros. Falha aqui deixa o pedido sem a marca: registra e nunca lanca.
+exports.espelharContaDeTesteNoPedido = onDocumentCreated(
+  'PurchaseRequests/{orderId}',
+  async (event) => {
+    try {
+      await espelharContaDeTesteNoPedido({ db, ref: event.data?.ref, pedido: event.data?.data() || null });
+    } catch (error) {
+      console.error('[espelharContaDeTesteNoPedido] Falha ao espelhar a conta de teste', {
+        orderId: event.params.orderId,
         error,
       });
     }
