@@ -79,7 +79,13 @@ const ORDER_UPDATE_FIELDS = new Set([
   'conferenciaEntrega',
   'isTest',
   'isTestAccount',
+  // Cola AUD-01, item A9: o motivo da recusa (ou do cancelamento), que o cliente recebe no app.
+  // So entra junto com a troca para denied ou cancelamento (assertMotivoDaRecusa).
+  'cancelReason',
 ]);
+// Cola AUD-01, item A9: tamanho maximo do motivo da recusa, o mesmo contador da folha do web.
+export const TAMANHO_DO_MOTIVO_DA_RECUSA = 500;
+const STATUS_COM_MOTIVO = new Set(['denied', ...CANCEL_STATUSES]);
 // Pesagem na separacao (Cola 65, item 5.3): itens com as medidas, subtotal, total e desconto.
 // So entram na mesma gravacao que conclui a separacao (separationChecklist junto); sozinhos,
 // continuam recusados, para o painel nao reescrever itens e valores de um pedido fora da separacao.
@@ -250,6 +256,7 @@ export class ManagerDataAccessPolicy {
       assertValoresDaPesagem(mutation.data);
       assertBooleanFields(mutation.data, 'data_order_fields_forbidden');
       assertConferenciaEntrega(mutation.data);
+      assertMotivoDaRecusa(mutation.data);
       assertPedidoNaoEncerrado(pedido, mutation.data);
       return;
     }
@@ -916,6 +923,22 @@ function assertConferenciaEntrega(data) {
   const invalida = !ehMapa
     || Object.keys(conferencia).some((campo) => !CONFERENCIA_FIELDS.has(campo));
   if (invalida) {
+    throw forbidden('A alteração contém campos não permitidos.', 'data_order_fields_forbidden');
+  }
+}
+
+// Cola AUD-01, item A9: cancelReason so vai junto com a recusa (denied) ou o cancelamento, como
+// texto de 1 a TAMANHO_DO_MOTIVO_DA_RECUSA caracteres (sem contar os espacos das pontas).
+function assertMotivoDaRecusa(data) {
+  if (!Object.hasOwn(data || {}, 'cancelReason')) return;
+  const motivo = data.cancelReason;
+  const status = String(data.currentPurchaseStatus || '').replace(/^PurchaseStatus\./, '');
+  const valido = typeof motivo === 'string'
+    && motivo.trim().length > 0
+    && motivo.trim().length <= TAMANHO_DO_MOTIVO_DA_RECUSA
+    && motivo.length <= TAMANHO_DO_MOTIVO_DA_RECUSA * 2
+    && STATUS_COM_MOTIVO.has(status);
+  if (!valido) {
     throw forbidden('A alteração contém campos não permitidos.', 'data_order_fields_forbidden');
   }
 }
