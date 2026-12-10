@@ -155,11 +155,27 @@ export class SessoesWeb {
     return resposta(novo, guardado, liberacao);
   }
 
+  // Limite de computadores da loja (Thay, 10/12; mockup ADM-ACESSOS-LIMITE): navegadores liberados, com
+  // uso nos ultimos 7 dias, somando todos os usuarios. Sem limite gravado, null.
+  async usoDaLoja(loja, ativas = null) {
+    const [sessoes, limite] = await Promise.all([
+      ativas ? Promise.resolve(ativas) : this.repositorio.listarAtivas({ lojaId: loja }),
+      typeof this.repositorio.lerLimite === 'function' ? this.repositorio.lerLimite(loja) : Promise.resolve(null),
+    ]);
+    const desde = this.clock().getTime() - DIAS_SEM_USO * 86_400_000;
+    const emUso = sessoes.filter((sessao) => sessao.uid && liberacaoDe(sessao) === LIBERADA
+      && (emData(sessao.ultimoUso)?.getTime() ?? 0) >= desde).length;
+    return { limite, emUso, cheio: limite !== null && emUso >= limite };
+  }
+
   // Navegador novo: liberado se o usuario ainda nao tem nenhum liberado, ou se pode ter mais de um.
+  // Com o limite da loja cheio, aguarda (mesmo com "Permitir mais de um aparelho").
   async liberacaoDoNovo(loja, uid) {
     if (!uid) return LIBERADA;
     const limite = this.clock().getTime() - DIAS_SEM_USO * 86_400_000;
-    const doUsuario = (await this.repositorio.listarAtivas({ lojaId: loja }))
+    const ativas = await this.repositorio.listarAtivas({ lojaId: loja });
+    if ((await this.usoDaLoja(loja, ativas)).cheio) return AGUARDANDO;
+    const doUsuario = ativas
       .filter((sessao) => sessao.uid === uid && (emData(sessao.ultimoUso)?.getTime() ?? 0) >= limite);
     const liberadas = doUsuario.filter((sessao) => liberacaoDe(sessao) === LIBERADA);
     if (!liberadas.length) return LIBERADA;
@@ -248,7 +264,7 @@ export class SessoesWeb {
     Object.values(porUid).forEach((lista) => lista.sort((a, b) => (a.liberacao === AGUARDANDO ? 1 : 0) - (b.liberacao === AGUARDANDO ? 1 : 0)
       || String(b.ultimoUso).localeCompare(String(a.ultimoUso))));
     const variosAparelhos = Object.fromEntries(permissoes.map((item) => [item.uid, Boolean(item.variosAparelhos)]));
-    return { aparelhos: porUid, variosAparelhos };
+    return { aparelhos: porUid, variosAparelhos, limiteDaLoja: await this.usoDaLoja(loja, sessoes) };
   }
 
   async sessaoDaLoja(loja, sessaoId) {
@@ -259,7 +275,13 @@ export class SessoesWeb {
 
   async liberar({ lojaId, sessaoId, porUid }) {
     const loja = lojaValida(lojaId);
-    await this.sessaoDaLoja(loja, sessaoId);
+    const sessao = await this.sessaoDaLoja(loja, sessaoId);
+    const uso = await this.usoDaLoja(loja);
+    if (uso.cheio && liberacaoDe(sessao) !== LIBERADA) {
+      throw new AppError(`Limite de ${uso.limite} computadores da loja atingido. Desconecte um para liberar outro.`, {
+        statusCode: 409, code: 'limite_de_computadores', details: { limite: uso.limite, emUso: uso.emUso },
+      });
+    }
     await this.repositorio.atualizar({ lojaId: loja, sessaoId, campos: { liberacao: LIBERADA, liberadaPor: porUid || null, liberadaEm: this.clock() } });
     this.esquecer(loja, sessaoId);
     return { sessaoId, liberacao: LIBERADA };
@@ -284,6 +306,21 @@ export class SessoesWeb {
   }
 
   // ===== Admin da plataforma =====
+
+  // Limite de computadores da loja: numero inteiro de 1 a 999, ou null para sem limite.
+  async limiteDaLoja({ lojaId }) {
+    const loja = await this.assertLoja(lojaId);
+    return this.usoDaLoja(loja);
+  }
+
+  async definirLimite({ lojaId, limite }) {
+    const loja = await this.assertLoja(lojaId);
+    if (limite !== null && !(Number.isInteger(limite) && limite >= 1 && limite <= 999)) {
+      throw new AppError('Informe um número de 1 a 999, ou sem limite.', { statusCode: 400, code: 'limite_invalido' });
+    }
+    await this.repositorio.gravarLimite(loja, limite);
+    return this.usoDaLoja(loja);
+  }
 
   async assertLoja(lojaId) {
     const loja = lojaValida(lojaId);
