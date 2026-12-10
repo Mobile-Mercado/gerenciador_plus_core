@@ -222,7 +222,11 @@ test('participante de conversa aceita isTestAccount e recusa campo fora da lista
   });
 
   await policy.assertMutation({ actor, mutation: mutacao({ isTestAccount: true }) });
-  await policy.assertMutation({ actor, mutation: mutacao({ segmento: 'vip' }) });
+  // AUD-01 A8: segmento nao e mais gravado em Users pelo painel (fica no resumo de cada loja).
+  await assert.rejects(
+    policy.assertMutation({ actor, mutation: mutacao({ segmento: 'vip' }) }),
+    (error) => error.code === 'data_user_fields_forbidden',
+  );
   await assert.rejects(
     policy.assertMutation({ actor, mutation: mutacao({ name: 'outro' }) }),
     (error) => error.code === 'data_user_fields_forbidden',

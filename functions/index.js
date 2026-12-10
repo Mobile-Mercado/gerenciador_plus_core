@@ -28,7 +28,7 @@ const {
   writeAgentConversationsSummary,
 } = require('./agenteConversas');
 const { recalcularCategorias } = require('./categoriasContagem');
-const { rodarResumoDeBuscas } = require('./buscasResumo');
+const { contasDeTesteDosUsuarios, rodarResumoDeBuscas } = require('./buscasResumo');
 const { gerarEspelho, produtosDoEspelho } = require('./catalogoEspelho');
 const { registrarRotina } = require('./rotinasNoturnas');
 const {
@@ -44,9 +44,10 @@ const {
   TOTAL_DE_BLOCOS,
   cadastroMudou,
   recalcularCliente,
-  segmentoDoCliente,
+  segmentosQueMudaram,
 } = require('./resumoClientes');
 const { atualizarResumoDoPedido } = require('./resumoPedidos');
+const { espelharContaDeTesteNoPedido } = require('./contaDeTeste');
 const {
   RegistroInvalido,
   gravarTentativas,
@@ -305,6 +306,23 @@ exports.marcarMensagemDoAgenteNoMarcador = onDocumentCreated(
         userId: event.params.userId,
         conversationId: event.params.conversationId,
         messageId: event.params.messageId,
+        error,
+      });
+    }
+  },
+);
+
+// AUD-01 A6: pedido novo de conta de teste (Users/{cliente}.isTestAccount) recebe isTestAccount, como o
+// painel grava nos pedidos que a conta ja tinha. A gravacao dispara de novo os resumos, que tiram o
+// pedido de todos os numeros. Falha aqui deixa o pedido sem a marca: registra e nunca lanca.
+exports.espelharContaDeTesteNoPedido = onDocumentCreated(
+  'PurchaseRequests/{orderId}',
+  async (event) => {
+    try {
+      await espelharContaDeTesteNoPedido({ db, ref: event.data?.ref, pedido: event.data?.data() || null });
+    } catch (error) {
+      console.error('[espelharContaDeTesteNoPedido] Falha ao espelhar a conta de teste', {
+        orderId: event.params.orderId,
         error,
       });
     }
@@ -1000,8 +1018,11 @@ exports.summarizeProductSearchesNightly = onSchedule(
 
     // Indice de Users montado uma vez por passada e reaproveitado nas quatro lojas:
     // Users e colecao da raiz, nao da loja.
-    const usuarios = await db.collection('Users').select('userAuthId', 'whitelabelId').get();
+    // AUD-01 A11: isTestAccount entra na mesma leitura, para a busca de conta de teste ficar fora do
+    // "Achou e nao adicionou ao carrinho".
+    const usuarios = await db.collection('Users').select('userAuthId', 'whitelabelId', 'isTestAccount').get();
     const indiceDeUsers = indiceDeUsuarios(usuarios.docs);
+    const contasDeTeste = contasDeTesteDosUsuarios(usuarios.docs);
 
     for (const snapshot of storeSnapshots.filter((store) => store.exists)) {
       const establishmentId = snapshot.id;
@@ -1012,6 +1033,28 @@ exports.summarizeProductSearchesNightly = onSchedule(
       try {
         const espelho = await produtosDoEspelho({ storeRef: snapshot.ref });
         const resultado = await rodarResumoDeBuscas({
+          contasDeTeste,
+          // AUD-01 A11: os itens do carrinho de cada cliente nesta loja (Users/{id}/ShoppingCart com
+          // companyRef da loja, e Items), com a hora em que cada item entrou (createTime do documento).
+          carregarCarrinhos: async ({ clienteIds }) => {
+            const carrinhos = new Map();
+            for (const clienteId of clienteIds) {
+              if (!clienteId || clienteId.includes('/')) continue;
+              const doCliente = await db.collection('Users').doc(clienteId)
+                .collection('ShoppingCart').where('companyRef', '==', snapshot.ref).get();
+              const itens = [];
+              for (const carrinho of doCliente.docs) {
+                const lidos = await carrinho.ref.collection('Items').get();
+                lidos.docs.forEach((item) => {
+                  const entrou = item.createTime ? item.createTime.toMillis() : null;
+                  if (entrou === null) return;
+                  itens.push({ produto: item.get('productRef')?.id || item.id, em: entrou });
+                });
+              }
+              if (itens.length) carrinhos.set(clienteId, itens);
+            }
+            return carrinhos;
+          },
           storeRef: snapshot.ref,
           documentIdPath: admin.firestore.FieldPath.documentId(),
           atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
@@ -1319,7 +1362,7 @@ exports.listStoreCustomersNightly = onSchedule(
   },
 );
 
-// Segmento de cada cliente, pela regua do painel, em Users.segmento e no bloco do resumo.
+// Segmento de cada cliente, pela regua do painel, so no bloco do resumo da loja (AUD-01 A8).
 // Roda de madrugada porque o segmento depende do LTV medio da loja e dos dias desde a
 // ultima compra, que mudam sem nenhum pedido novo.
 exports.segmentarClientesNightly = onSchedule(
@@ -1364,26 +1407,12 @@ exports.segmentarClientesNightly = onSchedule(
             Object.entries(bloco.exists ? bloco.get('clientes') || {} : {})
               .map(([chave, resumo]) => ({ bloco: bloco.ref, chave, resumo }))
           ));
-          const ltvMedio = clientes.length
-            ? clientes.reduce((soma, { resumo }) => soma + (Number(resumo.ltv) || 0), 0) / clientes.length
-            : 0;
+          const blocoDaChave = new Map(clientes.map(({ chave, bloco }) => [chave, bloco]));
 
+          // AUD-01 A8: so no bloco do resumo desta loja; Users nao recebe segmento.
           let mudaram = 0;
-          let semCadastro = 0;
-          for (const { bloco, chave, resumo } of clientes) {
-            const segmento = segmentoDoCliente({ resumo, ltvMedio, agora });
-            if (segmento === resumo.segmento) continue;
-            if (resumo.userId) {
-              try {
-                await db.collection('Users').doc(resumo.userId).update({ segmento });
-              } catch (error) {
-                // NOT_FOUND: cliente sem documento em Users. Nao cria; o bloco segue com o segmento.
-                if (error?.code !== 5) throw error;
-                semCadastro += 1;
-                console.log('[segmentarClientesNightly] Cliente sem Users', { establishmentId, userId: resumo.userId });
-              }
-            }
-            await bloco.set({ clientes: { [chave]: { segmento } } }, { merge: true });
+          for (const { chave, segmento } of segmentosQueMudaram({ clientes, agora })) {
+            await blocoDaChave.get(chave).set({ clientes: { [chave]: { segmento } } }, { merge: true });
             mudaram += 1;
           }
           // Uma marca por loja, so quando algum segmento mudou: a tela Clientes rele os blocos.
@@ -1396,9 +1425,9 @@ exports.segmentarClientesNightly = onSchedule(
             });
           }
 
-          report.push({ establishmentId, clientes: clientes.length, mudaram, semCadastro });
+          report.push({ establishmentId, clientes: clientes.length, mudaram });
           await registrarNoite(snapshot.ref, 'segmentarClientesNightly', {
-            dados: { clientes: clientes.length, segmentosMudaram: mudaram, semCadastro },
+            dados: { clientes: clientes.length, segmentosMudaram: mudaram },
           });
         } catch (error) {
           console.error('[segmentarClientesNightly] Falha na loja', { establishmentId, error });

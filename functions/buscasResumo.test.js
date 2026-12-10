@@ -315,7 +315,7 @@ test('dia sem nenhuma busca grava resumo zerado, sem termos', async () => {
   assert.deepEqual(registro.dias[DIA].porCliente, []);
   assert.equal(registro.gravados.resumo.dias.length, 1);
   assert.deepEqual(registro.gravados.resumo.dias[0], {
-    dia: DIA, buscas: 0, semResultado: 0, termosDistintos: 0, clientes: 0, convertidas: 0, semPedido: 0, comprou: 0, semCompra: 0, documento: true,
+    dia: DIA, buscas: 0, semResultado: 0, termosDistintos: 0, clientes: 0, convertidas: 0, semPedido: 0, comprou: 0, semCompra: 0, naoAdicionou: null, documento: true,
   });
 });
 
@@ -536,7 +536,7 @@ test('o resumo nao guarda nada alem de termo, contagem, datas e id de cliente', 
   assert.ok(!gravado.includes('app'), 'origem fica fora');
   assert.deepEqual(
     Object.keys(registro.dias[DIA]).sort(),
-    ['atualizadoEm', 'buscas', 'clientes', 'comprou', 'convertidas', 'dia', 'porCliente', 'semCliente', 'semCompra', 'semPedido', 'semResultado', 'termos', 'termosDistintos', 'version'],
+    ['atualizadoEm', 'buscas', 'clientes', 'comprou', 'convertidas', 'dia', 'naoAdicionou', 'porCliente', 'semCliente', 'semCompra', 'semPedido', 'semResultado', 'termos', 'termosDistintos', 'version'],
   );
 });
 

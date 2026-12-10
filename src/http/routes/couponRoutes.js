@@ -59,7 +59,7 @@ function descontoZeroDoFreteGratis(corpo) {
 const objetivoSchema = z.string().trim().min(1).max(40);
 const novoObjetivoSchema = z.object({ nome: objetivoSchema });
 
-const createCouponSchema = z.preprocess(descontoZeroDoFreteGratis, z.object({
+export const createCouponSchema = z.preprocess(descontoZeroDoFreteGratis, z.object({
   objetivo: objetivoSchema.optional(),
   code: z.string().min(3).max(30),
   description: z.string().min(1).max(200),
