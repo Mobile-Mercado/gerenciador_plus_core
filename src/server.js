@@ -68,6 +68,7 @@ import { FirestoreSessoesWebRepository } from './infra/firebase/FirestoreSessoes
 import { RetornoDav } from './application/retornoDav/RetornoDav.js';
 import { FirestoreRetornoDavRepository } from './infra/firebase/FirestoreRetornoDavRepository.js';
 import { AlteradosHoje } from './application/integrador/AlteradosHoje.js';
+import { Integrador24h } from './application/integrador/Integrador24h.js';
 import { FirestoreAlteradosHojeRepository } from './infra/firebase/FirestoreAlteradosHojeRepository.js';
 import { LinhaDoMes } from './application/integrador/LinhaDoMes.js';
 import { FirestoreLinhaDoMesRepository } from './infra/firebase/FirestoreLinhaDoMesRepository.js';
@@ -223,6 +224,8 @@ const app = createApp({
   retornoDav: new RetornoDav({ repositorio: new FirestoreRetornoDavRepository({ firestore }) }),
   // Cola 100, item 6: "Alterados hoje" da aba Integrador (produtos distintos do dia).
   alteradosHoje: new AlteradosHoje({ repositorio: new FirestoreAlteradosHojeRepository({ firestore }) }),
+  // Cola AUD-01, item A36: numeros do card "Integrador · 24 h" da Home, contados no Core.
+  integrador24h: new Integrador24h({ repositorio: new FirestoreAlteradosHojeRepository({ firestore }) }),
   // Cola 102, item 4: linha do tempo do mes do integrador (gravada pela funcao registrarLinhaDoIntegrador).
   linhaDoMes: new LinhaDoMes({ repositorio: new FirestoreLinhaDoMesRepository({ firestore }) }),
   historicoDoProduto: new HistoricoDoProduto({ repositorio: new FirestoreHistoricoDoProdutoRepository({ firestore, auth: firebaseAuth }) }),
