@@ -266,6 +266,18 @@ export function createAdminRoutes({
       registrar(response, establishmentId, { acao: 'acessos_sair_do_ip', ip });
       response.json({ data: await sessoesWeb.encerrarDoIp({ lojaId: establishmentId, ip, adminUid: request.auth?.uid || null }) });
     }));
+    // Limite de computadores da loja (Thay, 10/12): { limite, emUso, cheio }; limite null = sem limite.
+    router.get('/lojas/:establishmentId/acessos/limite', asyncHandler(async (request, response) => {
+      const { establishmentId } = lojaDoIntegradorSchema.parse(request.params);
+      response.json({ data: await sessoesWeb.limiteDaLoja({ lojaId: establishmentId }) });
+    }));
+    router.put('/lojas/:establishmentId/acessos/limite', asyncHandler(async (request, response) => {
+      const { establishmentId } = lojaDoIntegradorSchema.parse(request.params);
+      const bruto = request.body?.limite;
+      const limite = bruto === null || bruto === undefined || bruto === '' ? null : Number(bruto);
+      registrar(response, establishmentId, { acao: 'acessos_limite', limite });
+      response.json({ data: await sessoesWeb.definirLimite({ lojaId: establishmentId, limite }) });
+    }));
     router.put('/lojas/:establishmentId/acessos/ips', asyncHandler(async (request, response) => {
       const { establishmentId } = lojaDoIntegradorSchema.parse(request.params);
       const { ip, nome } = nomeDoIpSchema.parse(request.body ?? {});

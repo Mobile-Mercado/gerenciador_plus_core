@@ -25,6 +25,17 @@ export class FirestoreSessoesWebRepository {
     return (await this.loja(lojaId).get()).exists;
   }
 
+  // Limite de computadores da loja (Thay, 10/12): estabelecimentos/{loja}.limiteDeComputadores (numero
+  // inteiro); sem o campo, sem limite.
+  async lerLimite(lojaId) {
+    const valor = (await this.loja(lojaId).get()).data()?.limiteDeComputadores;
+    return Number.isInteger(valor) && valor > 0 ? valor : null;
+  }
+
+  async gravarLimite(lojaId, limite) {
+    await this.loja(lojaId).update({ limiteDeComputadores: limite ?? FieldValue.delete() });
+  }
+
   async ler({ lojaId, sessaoId }) {
     const lido = await this.loja(lojaId).collection(SESSOES_WEB).doc(sessaoId).get();
     return lido.exists ? { sessaoId: lido.id, ...lido.data() } : null;
