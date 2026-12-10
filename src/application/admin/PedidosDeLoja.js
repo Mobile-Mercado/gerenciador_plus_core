@@ -1,6 +1,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { AppError } from '../../domain/errors/AppError.js';
 import { COLECAO_PEDIDOS, STATUS } from '../cadastro/CadastroDeLoja.js';
+import { COLECAO_JORNADAS } from '../cadastro/JornadaDoCadastro.js';
 import { coresPadraoDe } from '../../domain/loja/primeiroAcesso.js';
 import { GRUPOS_PRONTOS } from '../../domain/loja/gruposProntos.js';
 
@@ -82,8 +83,24 @@ export class PedidosDeLoja {
     if (!status) throw new AppError('Lista inválida.', { statusCode: 400, code: 'pedidos_lista_invalida' });
     const resultados = await Promise.all(status.map((valor) => this.firestore
       .collection(COLECAO_PEDIDOS).where('status', '==', valor).get()));
-    return resultados.flatMap((resultado) => resultado.docs.map(linhaDoPedido))
+    const linhas = resultados.flatMap((resultado) => resultado.docs.map(linhaDoPedido))
       .sort((a, b) => String(b.enviadoEm || b.criadoEm || '').localeCompare(String(a.enviadoEm || a.criadoEm || '')));
+    return this.comCidadeDoAcesso(linhas);
+  }
+
+  // Thay, 10/12: o pedido mostra as duas cidades, "Acessado de" (a do acesso, na jornada da
+  // instalacao) e "Cidade da empresa" (a do endereco do pedido).
+  async comCidadeDoAcesso(linhas) {
+    const comInstalacao = linhas.filter((linha) => linha.instalacaoId);
+    if (!comInstalacao.length || typeof this.firestore.getAll !== 'function') return linhas;
+    try {
+      const refs = comInstalacao.map((linha) => this.firestore.collection(COLECAO_JORNADAS).doc(String(linha.instalacaoId)));
+      const jornadas = await this.firestore.getAll(...refs);
+      const porId = new Map(jornadas.filter((doc) => doc.exists).map((doc) => [doc.id, doc.data()?.cidadeAcesso ?? null]));
+      return linhas.map((linha) => (linha.instalacaoId ? { ...linha, cidadeAcesso: porId.get(String(linha.instalacaoId)) ?? null } : linha));
+    } catch {
+      return linhas;
+    }
   }
 
   async pedido(pedidoId) {
