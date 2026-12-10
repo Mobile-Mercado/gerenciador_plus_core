@@ -1,4 +1,5 @@
 import { Timestamp } from 'firebase-admin/firestore';
+import { pedidoDeTeste } from '../../domain/loja/exclusaoDaLoja.js';
 
 // Painel de Experiencia dentro do Admin (rodada de 13/10/2026), lendo pelo Core. As mesmas leituras
 // que o public/painel_experiencia faz direto no Firestore (pedidos do periodo mais 180 dias de
@@ -18,6 +19,25 @@ function paraData(valor) {
 }
 
 const iso = (valor) => paraData(valor)?.toISOString() || null;
+
+// Inicio do Admin (Thay, 09/12): o dia em Brasilia (UTC-3, sem horario de verao desde 2019).
+const STATUS_SEM_VENDA = new Set(['canceled', 'cancelled', 'cancelado', 'denied', 'rejected', 'negado', 'refused']);
+
+export function inicioDoDiaEmBrasilia(agora = new Date()) {
+  const brasilia = new Date(agora.getTime() - 3 * 60 * 60 * 1000);
+  return new Date(Date.UTC(brasilia.getUTCFullYear(), brasilia.getUTCMonth(), brasilia.getUTCDate(), 3, 0, 0));
+}
+
+// Pedidos de hoje de todas as lojas, sem os de teste; o vendido soma os que nao foram cancelados
+// nem negados.
+export function resumoDoDia(pedidos = []) {
+  const validos = pedidos.filter((pedido) => !pedidoDeTeste(pedido));
+  const vendidos = validos.filter((pedido) => !STATUS_SEM_VENDA.has(limparStatus(pedido.currentPurchaseStatus || pedido.purchaseStatus || pedido.status)));
+  return {
+    pedidosHoje: validos.length,
+    vendidoHoje: Math.round(vendidos.reduce((soma, pedido) => soma + (Number(pedido.total) || 0), 0) * 100) / 100,
+  };
+}
 
 export function pedidoDoPainel(documento) {
   const x = documento.data() || {};
@@ -54,6 +74,19 @@ export class DadosDoAdmin {
   constructor({ firestore, clock = () => Date.now() }) {
     this.firestore = firestore;
     this.clock = clock;
+  }
+
+  // Linha de baixo da Inicio do Admin: lojas no ar, pedidos e vendido hoje.
+  async inicio() {
+    const desde = Timestamp.fromDate(inicioDoDiaEmBrasilia(new Date(this.clock())));
+    const [pedidos, lojas] = await Promise.all([
+      this.firestore.collection('PurchaseRequests').where('createdAt', '>=', desde).get(),
+      this.firestore.collection('estabelecimentos').where('isActive', '==', true).count().get(),
+    ]);
+    return {
+      ...resumoDoDia(pedidos.docs.map((documento) => documento.data() || {})),
+      lojasNoAr: Number(lojas.data()?.count) || 0,
+    };
   }
 
   async experiencia({ dias = 90, lojaId = '' } = {}) {
