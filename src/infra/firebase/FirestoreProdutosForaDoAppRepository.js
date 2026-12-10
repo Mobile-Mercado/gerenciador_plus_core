@@ -61,6 +61,25 @@ export class FirestoreProdutosForaDoAppRepository extends ProdutosForaDoAppRepos
     });
   }
 
+  // Cola 136: "Mostrar todos" sem teto. Mesma paginacao da Implantacao (ImportProductsFromCsvUseCase):
+  // orderBy('__name__') e startAfter do ultimo documento lido. O cursor e o id do produto; o
+  // proximo vem da pagina inteira lida (antes do filtro da lixeira na memoria, quando falta o indice).
+  async paginaDeProdutos({ lojaId, filtros, limite, depoisDe = null }) {
+    return this.comIndiceOuSem(filtros, async (usados, semFiltroDaLixeira) => {
+      let consulta = this.consulta(lojaId, usados).orderBy('__name__');
+      if (depoisDe) {
+        const anterior = await this.produtosDaLoja(lojaId).doc(depoisDe).get();
+        consulta = consulta.startAfter(anterior.exists ? anterior : depoisDe);
+      }
+      const snapshot = await consulta.limit(limite).get();
+      const lista = snapshot.docs.map((documento) => ({ id: documento.id, ...(documento.data() || {}) }));
+      return {
+        produtos: semFiltroDaLixeira ? lista.filter((produto) => produto.isTrashed !== true) : lista,
+        proximoCursor: snapshot.docs.length === limite ? snapshot.docs[snapshot.docs.length - 1].id : null,
+      };
+    });
+  }
+
   async produtosPorId({ lojaId, ids }) {
     if (!ids.length) return [];
     const colecao = this.produtosDaLoja(lojaId);

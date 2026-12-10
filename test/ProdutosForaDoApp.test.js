@@ -186,3 +186,63 @@ test('5.1: rotas GET /api/produtos/fora-do-app e /fora-do-app/:grupo; sem loja, 
   const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
   assert.ok(server.includes('produtosForaDoApp: new ProdutosForaDoApp({ repositorio: new FirestoreProdutosForaDoAppRepository({ firestore }) }),'));
 });
+
+// Cola 136: "Mostrar todos" sem teto. A rota do grupo aceita cursor (id do ultimo produto da pagina
+// anterior) e devolve proximoCursor, pela ordem do id, como a Implantacao; sem cursor, como antes.
+const muitos = Array.from({ length: 7 }, (_, i) => produto(`w${i}`, { name: `DESLIGADO ${i}`, isActive: false, offReasons: ['inativo_na_web'] }));
+
+test('Cola 136: paginas do grupo pela ordem do id ate o fim, sem repetir nem pular, e so da loja', async () => {
+  const caso = casoDeUso(banco(muitos));
+  const vistos = [];
+  let cursor = null;
+  let paginas = 0;
+  do {
+    // eslint-disable-next-line no-await-in-loop
+    const pagina = await caso.doGrupo({ ator, chave: 'desligadosNoLinear', limite: 3, cursor, paginar: true });
+    assert.equal(pagina.quantidade, 9);
+    vistos.push(...pagina.produtos.map((p) => p.id));
+    cursor = pagina.proximoCursor;
+    paginas += 1;
+  } while (cursor && paginas < 10);
+  assert.deepEqual(vistos, ['l1', 'l2', 'w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6']);
+  assert.equal(new Set(vistos).size, 9);
+  assert.equal(paginas, 4); // 3 + 3 + 3 e a ultima vazia, que diz o fim
+});
+
+test('Cola 136: sem cursor e sem paginar, o grupo responde como antes (sem proximoCursor); outros grupos vem com proximoCursor null', async () => {
+  const caso = casoDeUso(banco(muitos));
+  const antes = await caso.doGrupo({ ator, chave: 'desligadosNoLinear', limite: 100 });
+  assert.equal(Object.hasOwn(antes, 'proximoCursor'), false);
+  assert.equal(antes.produtos.length, 9);
+  const mao = await caso.doGrupo({ ator, chave: 'desligadosAMao', paginar: true });
+  assert.equal(mao.proximoCursor, null);
+  assert.deepEqual(mao.produtos.map((p) => p.id), ['m1']);
+});
+
+test('Cola 136: rota com ?paginar=1 e ?cursor=, e cursor invalido da 400', async () => {
+  const b = banco(muitos);
+  const app = express();
+  app.use('/api/produtos', createProdutosRoutes({
+    historicoDoProduto: new HistoricoDoProduto({ repositorio: new FirestoreHistoricoDoProdutoRepository({ firestore: b }) }),
+    produtosForaDoApp: casoDeUso(b),
+    accountForRequest: async () => ator,
+  }));
+  app.use(errorHandler);
+  const servidor = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+  const base = `http://127.0.0.1:${servidor.address().port}/api/produtos/fora-do-app/desligadosNoLinear`;
+  try {
+    const primeira = (await (await fetch(`${base}?limite=4&paginar=1`)).json()).data;
+    assert.deepEqual(primeira.produtos.map((p) => p.id), ['l1', 'l2', 'w0', 'w1']);
+    assert.equal(primeira.proximoCursor, 'w1');
+    const segunda = (await (await fetch(`${base}?limite=4&cursor=${primeira.proximoCursor}`)).json()).data;
+    assert.deepEqual(segunda.produtos.map((p) => p.id), ['w2', 'w3', 'w4', 'w5']);
+    const terceira = (await (await fetch(`${base}?limite=4&cursor=${segunda.proximoCursor}`)).json()).data;
+    assert.deepEqual(terceira.produtos.map((p) => p.id), ['w6']);
+    assert.equal(terceira.proximoCursor, null);
+    assert.equal((await fetch(`${base}?cursor=a%2Fb`)).status, 400);
+    const comoAntes = (await (await fetch(`${base}?limite=50`)).json()).data;
+    assert.equal(Object.hasOwn(comoAntes, 'proximoCursor'), false);
+  } finally {
+    await new Promise((resolve) => servidor.close(resolve));
+  }
+});

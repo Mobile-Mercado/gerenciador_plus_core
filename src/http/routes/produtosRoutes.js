@@ -5,7 +5,12 @@ import { asyncHandler } from '../middlewares/asyncHandler.js';
 const historicoParamsSchema = z.object({ productId: z.string().trim().min(1).max(200).regex(/^[^/]+$/) });
 const historicoQuerySchema = z.object({ limite: z.coerce.number().int().min(1).max(200).optional() });
 const grupoParamsSchema = z.object({ grupo: z.string().trim().min(1).max(60).regex(/^[A-Za-z]+$/) });
-const grupoQuerySchema = z.object({ limite: z.coerce.number().int().min(1).max(100).optional() });
+// Cola 136: cursor = id do ultimo produto da pagina anterior; paginar=1 pede a primeira pagina com proximoCursor.
+const grupoQuerySchema = z.object({
+  limite: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().trim().min(1).max(200).regex(/^[^/]+$/).optional(),
+  paginar: z.enum(['1', 'true']).optional(),
+});
 
 // Produtos da propria loja (cola 65, item 3.5). A loja vem da conta da requisicao
 // (accountForRequest): dono, funcionario com adminOf ou Admin da plataforma na loja escolhida
@@ -40,9 +45,9 @@ export function createProdutosRoutes({ historicoDoProduto, produtosForaDoApp = n
       '/fora-do-app/:grupo',
       asyncHandler(async (request, response) => {
         const { grupo } = grupoParamsSchema.parse(request.params);
-        const { limite } = grupoQuerySchema.parse(request.query);
+        const { limite, cursor, paginar } = grupoQuerySchema.parse(request.query);
         const ator = await accountForRequest(request);
-        response.json({ data: await produtosForaDoApp.doGrupo({ ator, chave: grupo, limite }) });
+        response.json({ data: await produtosForaDoApp.doGrupo({ ator, chave: grupo, limite, cursor: cursor || null, paginar: Boolean(paginar) }) });
       }),
     );
   }

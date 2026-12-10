@@ -156,13 +156,21 @@ export class ProdutosForaDoApp {
   }
 
   // Produtos de um motivo da nuvem: contagem e os primeiros, com "Estoque N · desde dd/mm".
-  async porCodigo(lojaId, grupo, limite) {
+  // Cola 136: com `pagina` ({ depoisDe }), le pela ordem do id e devolve o proximoCursor.
+  async porCodigo(lojaId, grupo, limite, pagina = null) {
     const filtros = [['offReasons', 'array-contains', grupo.codigo], NA_LOJA];
     const quantidade = await this.repositorio.contarProdutos({ lojaId, filtros });
     if (grupo.soContagem && limite === POR_GRUPO) return { quantidade, produtos: [] };
-    const lista = quantidade > 0 ? await this.repositorio.produtos({ lojaId, filtros, limite }) : [];
+    let lista = [];
+    let proximoCursor = null;
+    if (pagina && quantidade > 0) {
+      ({ produtos: lista, proximoCursor } = await this.repositorio.paginaDeProdutos({ lojaId, filtros, limite, depoisDe: pagina.depoisDe }));
+    } else if (quantidade > 0) {
+      lista = await this.repositorio.produtos({ lojaId, filtros, limite });
+    }
     return {
       quantidade,
+      ...(pagina ? { proximoCursor } : {}),
       produtos: lista.map((produto) => produtoDoCartao(produto, {
         estoque: numero(produto.quantityInStock),
         desde: iso(produto.offReasonsSince?.[grupo.codigo]),
@@ -234,9 +242,9 @@ export class ProdutosForaDoApp {
     };
   }
 
-  async grupo(lojaId, grupo, limite) {
+  async grupo(lojaId, grupo, limite, pagina = null) {
     if (grupo.semFonte) return { quantidade: null, indisponivel: true, produtos: [] };
-    if (grupo.codigo) return this.porCodigo(lojaId, grupo, limite);
+    if (grupo.codigo) return this.porCodigo(lojaId, grupo, limite, pagina);
     if (grupo.marca) return this.desligadosAMao(lojaId, limite);
     if (grupo.duplicados) return this.duplicados(lojaId, limite);
     return this.promocoes(lojaId, grupo.promocao, limite);
@@ -272,12 +280,17 @@ export class ProdutosForaDoApp {
     };
   }
 
-  // "Ver todos" de um grupo: ate LIMITE_DO_GRUPO produtos.
-  async doGrupo({ ator, chave, limite = LIMITE_DO_GRUPO }) {
+  // "Ver todos" de um grupo: ate LIMITE_DO_GRUPO produtos. Cola 136: com `paginar` (ou `cursor`), os
+  // grupos de motivo da nuvem (offReasons) vem em paginas na ordem do id, com proximoCursor (null no
+  // fim); os outros grupos vem inteiros ate o limite, com proximoCursor null. Sem os dois, responde
+  // como antes (compativel com o web no ar).
+  async doGrupo({ ator, chave, limite = LIMITE_DO_GRUPO, cursor = null, paginar = false }) {
     const lojaId = lojaDoAtor(ator);
     const grupo = GRUPOS.find((g) => g.chave === chave);
     if (!grupo) throw new AppError('Grupo inválido.', { statusCode: 400, code: 'fora_do_app_grupo_invalido' });
     const maximo = Math.min(Math.max(Number.parseInt(limite, 10) || LIMITE_DO_GRUPO, 1), LIMITE_DO_GRUPO);
-    return { chave, ...(await this.grupo(lojaId, { ...grupo, soContagem: false }, maximo)) };
+    if (!paginar && !cursor) return { chave, ...(await this.grupo(lojaId, { ...grupo, soContagem: false }, maximo)) };
+    const resposta = await this.grupo(lojaId, { ...grupo, soContagem: false }, maximo, { depoisDe: cursor || null });
+    return { chave, ...resposta, proximoCursor: resposta.proximoCursor ?? null };
   }
 }

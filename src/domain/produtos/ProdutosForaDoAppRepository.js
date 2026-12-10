@@ -4,6 +4,9 @@
 // - contarProdutos({ lojaId, filtros }): numero de estabelecimentos/{loja}/Products com os filtros
 //   ([campo, operador, valor]; operadores ==, array-contains e >);
 // - produtos({ lojaId, filtros, limite }): ate `limite` produtos ({ id, ...dados }) com os filtros;
+// - paginaDeProdutos({ lojaId, filtros, limite, depoisDe }): ate `limite` produtos com os filtros, na
+//   ordem do id do documento, depois do id `depoisDe` (cola 136); { produtos, proximoCursor }, com
+//   proximoCursor = id do ultimo lido quando a pagina veio cheia, senao null;
 // - produtosPorId({ lojaId, ids }): os produtos pedidos que existem ({ id, ...dados });
 // - documentoDaLoja({ lojaId, caminho }): dados de estabelecimentos/{loja}/{caminho}, ou null;
 // - ultimaLeitura({ lojaId }): Date do ultimo IntegrationLogs.receivedAt da loja, ou null;
@@ -16,6 +19,10 @@ export class ProdutosForaDoAppRepository {
 
   async produtos() {
     throw new Error('ProdutosForaDoAppRepository.produtos precisa ser implementado.');
+  }
+
+  async paginaDeProdutos() {
+    throw new Error('ProdutosForaDoAppRepository.paginaDeProdutos precisa ser implementado.');
   }
 
   async produtosPorId() {
