@@ -26,6 +26,13 @@ export function createAppDoClienteDaLojaRoutes({
     response.json({ data: { app: { aparenciaHome: app.aparenciaHome, ajustesDaHome: app.ajustesDaHome }, variacoes, iconesDasCategorias } });
   }));
 
+  // Thay, 10/12/2026: os icones das categorias do Gerenciador web sao os do conjunto que o Admin
+  // escolheu para a loja, os mesmos do app do cliente. So leitura. { [categoriaId]: url }.
+  router.get('/icones-das-categorias', asyncHandler(async (request, response) => {
+    const { establishmentId } = await accountForRequest(request);
+    response.json({ data: conjuntosDeIcones ? await conjuntosDeIcones.iconesDaLoja(establishmentId) : {} });
+  }));
+
   router.patch('/', requirePermission('settings.edit'), asyncHandler(async (request, response) => {
     const entrada = cuponsFiscaisDaLojaSchema.parse(request.body);
     const { establishmentId } = await accountForRequest(request);
