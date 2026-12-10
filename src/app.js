@@ -100,6 +100,7 @@ export function createApp({
   retornoDav = null,
   alteradosHoje = null,
   linhaDoMes = null,
+  integrador24h = null,
   bancoDeFotos = null,
   conferirAgenda = null,
   bannerComIa = null,
@@ -260,7 +261,7 @@ export function createApp({
       createFirebaseAuthMiddleware({ required: true }),
       sessaoWeb,
       lojaAlvoDoAdmin,
-      createIntegradorRoutes({ alteradosHoje, linhaDoMes, requirePermission, accountForRequest }),
+      createIntegradorRoutes({ alteradosHoje, linhaDoMes, integrador24h, requirePermission, accountForRequest }),
     );
   }
   // Catalogo da loja a partir da lista padrao (Ativar, travadas, nome de exibicao).

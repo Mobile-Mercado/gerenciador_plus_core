@@ -12,10 +12,13 @@ import { asyncHandler } from '../middlewares/asyncHandler.js';
 //   "Hoje" e cabecalho de cada dia nos Logs). Sem o dia: hoje.
 // - GET /agora (Cola 104, item 3): { estado, desde, em }, o estado agora gravado pela funcao da linha;
 //   com "sem_arquivo", `desde` e a hora do ultimo arquivo do Linear (faixa "Sem arquivo do Linear desde").
+// - GET /ultimas-24h (cola AUD-01, item A36): { desde, produtos, precos, estoques, desativados,
+//   ultimaAtualizacao }, os numeros do card "Integrador · 24 h" da Home, sem o corte de 500 da rota de
+//   dados. Pede "Ver inicio" (dashboard.view), a chave da Home.
 const diaSchema = z.object({ dia: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 const mesSchema = z.object({ mes: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() });
 
-export function createIntegradorRoutes({ alteradosHoje, linhaDoMes = null, requirePermission, accountForRequest }) {
+export function createIntegradorRoutes({ alteradosHoje, linhaDoMes = null, integrador24h = null, requirePermission, accountForRequest }) {
   const router = Router();
 
   router.get('/alterados-hoje', requirePermission('logs.view'), asyncHandler(async (request, response) => {
@@ -34,6 +37,13 @@ export function createIntegradorRoutes({ alteradosHoje, linhaDoMes = null, requi
     router.get('/agora', requirePermission('logs.view'), asyncHandler(async (request, response) => {
       const conta = await accountForRequest(request);
       response.json({ data: await linhaDoMes.estadoAgora({ lojaId: conta.establishmentId }) });
+    }));
+  }
+
+  if (integrador24h) {
+    router.get('/ultimas-24h', requirePermission('dashboard.view'), asyncHandler(async (request, response) => {
+      const conta = await accountForRequest(request);
+      response.json({ data: await integrador24h.contar({ lojaId: conta.establishmentId }) });
     }));
   }
 

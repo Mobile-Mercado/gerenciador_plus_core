@@ -14,7 +14,13 @@ const CAMPOS_PERMITIDOS = new Set([
   'routeStartedBy',
   'routeStartedAt',
   'routeStartedSource',
+  // Cola AUD-01, itens A4 e A32: "Nao consegui entregar" grava so este mapa
+  // { motivo, em, por, origem }; o status nao muda. O aviso a loja sai do gatilho
+  // avisarEntregaNaoFeita (functions/avisoDeEntregaNaoFeita.js).
+  'entregaNaoFeita',
 ]);
+// Tamanho maximo do motivo que o entregador escreve (o mesmo da recusa do pedido, cola AUD-01 A9).
+const TAMANHO_DO_MOTIVO = 500;
 
 // Fluxo da entrega (decisao do Thay de 22/10/2026, cola RP-14): escolher o entregador no fim da
 // separacao grava waitingForDelivery com o entregador; o pedido so vai para deliveryRoute quando o
@@ -121,6 +127,36 @@ export class DeliveryByCodeUseCase {
       origem: ORIGEM,
       deliveredAt: deliveredAt?.toDate ? deliveredAt.toDate().toISOString() : null,
     };
+  }
+
+  // Cola AUD-01, itens A4 e A32: "Nao consegui entregar". So o pedido em rota (onde a pagina mostra o
+  // botao); grava o motivo, a hora, o entregador e a origem em entregaNaoFeita e nada mais. O status
+  // continua em rota: a loja ve o motivo e decide o que fazer com o pedido, e o link continua valendo.
+  // Um segundo envio troca o motivo e avisa de novo.
+  async notDelivered(codigo, motivo) {
+    const texto = typeof motivo === 'string' ? motivo.trim() : '';
+    if (!texto || texto.length > TAMANHO_DO_MOTIVO) {
+      throw new AppError('Escreva o motivo.', { statusCode: 400, code: 'entrega_motivo_invalido' });
+    }
+    const consulta = this.query(codigo);
+    const resultado = await this.firestore.runTransaction(async (transaction) => {
+      const snapshot = umPedidoEmRota(await transaction.get(consulta));
+      if (!snapshot) return null;
+      const pedido = snapshot.data();
+      const alteracao = {
+        entregaNaoFeita: {
+          motivo: texto,
+          em: Timestamp.fromDate(this.clock()),
+          por: String(pedido.deliveryPerson?.name || '').trim(),
+          origem: ORIGEM,
+        },
+      };
+      assertCamposPermitidos(alteracao);
+      transaction.update(snapshot.ref, alteracao);
+      return { pedido };
+    });
+    if (!resultado) throw linkInvalido();
+    return { registrado: true, pedido: resultado.pedido.orderNumber || '' };
   }
 
   query(codigo) {
@@ -391,3 +427,4 @@ export const CAMPOS_DE_ESCRITA = CAMPOS_PERMITIDOS;
 export const STATUS_DE_ESPERA = STATUS_AGUARDANDO;
 export const STATUS_DE_ROTA = STATUS_EM_ROTA;
 export const STATUS_DE_ENTREGA = STATUS_ENTREGUE;
+export const TAMANHO_DO_MOTIVO_DO_ENTREGADOR = TAMANHO_DO_MOTIVO;

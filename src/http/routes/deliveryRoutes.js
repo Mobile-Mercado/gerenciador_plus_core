@@ -3,7 +3,8 @@
 // ManagerDataAccessPolicy: a pagina do entregador e aberta por link, sem login, e a
 // autorizacao e o proprio deliveryCode do pedido. Ela pode gravar exatamente
 // currentPurchaseStatus, statusList, deliveredBy, deliveredAt e deliveredSource (Entregue) e
-// routeStartedBy, routeStartedAt e routeStartedSource (Iniciar rota), e nada mais; a lista
+// routeStartedBy, routeStartedAt e routeStartedSource (Iniciar rota) e entregaNaoFeita (Nao consegui
+// entregar, cola AUD-01 A4), e nada mais; a lista
 // fica fechada no DeliveryByCodeUseCase. Qualquer outra escrita do
 // painel continua indo por /api/data/mutate e pela politica.
 //
@@ -16,6 +17,7 @@ import { AppError } from '../../domain/errors/AppError.js';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
 
 const codigoBodySchema = z.object({ codigo: z.string().min(1).max(64) });
+const motivoBodySchema = z.object({ codigo: z.string().min(1).max(64), motivo: z.string().max(2000) });
 const LIMITE_POR_MINUTO = 10;
 const LIMITE_POR_HORA = 40;
 const MINUTO_MS = 60 * 1000;
@@ -75,6 +77,17 @@ export function createDeliveryRoutes({ deliveryByCodeUseCase, clock = () => Date
     asyncHandler(async (request, response) => {
       const { codigo } = codigoBodySchema.parse(request.body);
       response.json({ data: await deliveryByCodeUseCase.confirm(codigo) });
+    }),
+  );
+
+  // Cola AUD-01, itens A4 e A32: "Nao consegui entregar" grava o motivo no pedido em rota
+  // (entregaNaoFeita), sem mudar o status. O motivo vai no corpo, como o codigo.
+  router.post(
+    '/nao-entregue',
+    limitar,
+    asyncHandler(async (request, response) => {
+      const { codigo, motivo } = motivoBodySchema.parse(request.body);
+      response.json({ data: await deliveryByCodeUseCase.notDelivered(codigo, motivo) });
     }),
   );
 
