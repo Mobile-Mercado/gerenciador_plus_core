@@ -681,6 +681,28 @@ export function createAdminRoutes({
   }));
 
   // ===== Dados: Painel de Experiencia pelo Core =====
+  // Inicio do Admin (Thay, 09/12): o que pede a equipe hoje e a linha do dia. Cada parte que falhar
+  // volta nula, para a tela mostrar o resto.
+  router.get('/inicio', asyncHandler(async (_request, response) => {
+    const parte = (promessa) => promessa.catch(() => null);
+    const [dia, pedidos, alertas, sugestoes] = await Promise.all([
+      parte(dadosDoAdmin.inicio()),
+      parte(pedidosDeLoja.listar('abertos')),
+      alertasDoAdmin ? parte(alertasDoAdmin.quantidadeDeAbertos()) : Promise.resolve(null),
+      parte(manageCatalogoPadrao.sugestoes({ estado: 'pendente' })),
+    ]);
+    response.json({
+      data: {
+        lojasNoAr: dia?.lojasNoAr ?? null,
+        pedidosHoje: dia?.pedidosHoje ?? null,
+        vendidoHoje: dia?.vendidoHoje ?? null,
+        pedidosDeLojaAbertos: Array.isArray(pedidos) ? pedidos.length : null,
+        alertasAbertos: Number.isFinite(alertas) ? alertas : null,
+        sugestoesPendentes: Array.isArray(sugestoes) ? sugestoes.length : null,
+      },
+    });
+  }));
+
   router.get('/dados/experiencia', asyncHandler(async (request, response) => {
     const { dias, lojaId } = experienciaSchema.parse(request.query);
     response.json({ data: await dadosDoAdmin.experiencia({ dias, lojaId: lojaId || '' }) });
