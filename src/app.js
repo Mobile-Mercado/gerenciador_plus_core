@@ -13,6 +13,8 @@ import { createPerfilDaLojaRoutes } from './http/routes/perfilDaLojaRoutes.js';
 import { createNotificacoesDaLojaRoutes } from './http/routes/notificacoesDaLojaRoutes.js';
 import { PublicoDasNotificacoes } from './application/loja/PublicoDasNotificacoes.js';
 import { EnvioDasNotificacoes } from './application/loja/EnvioDasNotificacoes.js';
+import { EnvioDaCampanha } from './application/loja/EnvioDaCampanha.js';
+import { createCampanhasDaLojaRoutes } from './http/routes/campanhasDaLojaRoutes.js';
 import { createEntregaDaLojaRoutes } from './http/routes/entregaDaLojaRoutes.js';
 import { createFormasDePagamentoRoutes } from './http/routes/formasDePagamentoRoutes.js';
 import { createSafrapayDaLojaRoutes } from './http/routes/safrapayDaLojaRoutes.js';
@@ -376,6 +378,18 @@ export function createApp({
         publicoDasNotificacoes,
         envioDasNotificacoes: pushDosClientes ? new EnvioDasNotificacoes({ firestore, publico: publicoDasNotificacoes, push: pushDosClientes }) : null,
         recursosDaLoja, requirePermission, accountForRequest,
+      }),
+    );
+  }
+  // AUD-01 A7: Marketing > Campanhas, o envio (cupons, mensagens e progresso) feito pelo Core.
+  if (firestore) {
+    app.use(
+      '/api/loja/campanhas',
+      createFirebaseAuthMiddleware({ required: true }),
+      sessaoWeb,
+      createCampanhasDaLojaRoutes({
+        envioDaCampanha: new EnvioDaCampanha({ firestore, manageCoupons }),
+        requirePermission, accountForRequest, recursosDaLoja, sessoesWeb,
       }),
     );
   }
