@@ -142,6 +142,7 @@ test('codigo valido com pedido em rota devolve so o que a tela do entregador pre
       origem: 'fullAddress',
     },
     coordenada: null,
+    buscaNoMapa: null,
     complemento: 'Apto 201',
     referencia: 'Portao azul',
     itens: 3,
@@ -627,5 +628,19 @@ test('troco pelo total atual: nota maior ou igual da "troco", nota menor da "rec
       rotulo,
     );
     assert.equal(body.data.total, total, 'o total da pagina e o mesmo da conta');
+  }
+});
+
+test('buscaNoMapa: rua, numero, bairro, cidade, UF e CEP, sem complemento nem referencia', async () => {
+  const { app } = servidor({ p1: pedido({ address: enderecoCompleto }) });
+  const { body } = await chamar(app, 'resumo', { codigo: 'A7K2Z9' });
+  assert.equal(body.data.buscaNoMapa, 'Avenida das Palmeiras, 100, Centro Norte, Anapolis, GO, 75000-000, Brasil');
+});
+
+test('buscaNoMapa nula sem numero ou sem cidade: a pagina usa a coordenada', async () => {
+  for (const falta of [{ number: '' }, { number: 'S/N' }, { city: '' }, { street: '' }]) {
+    const { app } = servidor({ p1: pedido({ address: { ...enderecoCompleto, ...falta } }) });
+    const { body } = await chamar(app, 'resumo', { codigo: 'A7K2Z9' });
+    assert.equal(body.data.buscaNoMapa, null, JSON.stringify(falta));
   }
 });
