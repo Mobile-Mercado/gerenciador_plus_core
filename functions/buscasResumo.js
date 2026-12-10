@@ -158,6 +158,38 @@ function comprouDaBusca(compras = [], quando, codigos = []) {
     && codigos.some((codigo) => produtos.has(String(codigo))));
 }
 
+// AUD-01 A11 (regra do Thay de 09/12): algum produto do resultado entrou no carrinho do cliente nesta
+// loja entre a busca e 2 horas depois. itens: [{ produto, em (ms) }], a hora em que o item entrou (o
+// createTime do documento em Items). Item que entrou e saiu antes da leitura nao aparece: conta como
+// nao adicionado (limite conhecido).
+function adicionouAoCarrinho(itens = [], quando, codigos = []) {
+  if (!quando || !codigos.length) return false;
+  const buscaEm = quando.getTime();
+  const procurados = new Set(codigos.map(String));
+  return itens.some(({ produto, em }) => procurados.has(String(produto))
+    && em >= buscaEm
+    && em - buscaEm <= PROBABLE_ORDER_WINDOW_MS);
+}
+
+function itensDaBusca(carrinhos, clienteId, clienteDocId) {
+  const doUid = carrinhos.get(clienteId) || [];
+  if (!clienteDocId || clienteDocId === clienteId) return doUid;
+  return [...doUid, ...(carrinhos.get(clienteDocId) || [])];
+}
+
+// Ids das contas de teste (Users/{id}.isTestAccount), pelo id do documento e pelo uid do login (a
+// busca grava o uid). documentos: os de Users, com get.
+function contasDeTesteDosUsuarios(documentos = []) {
+  const ids = new Set();
+  documentos.forEach((documento) => {
+    if (documento?.get?.('isTestAccount') !== true) return;
+    ids.add(String(documento.id));
+    const uid = documento.get('userAuthId');
+    if (uid) ids.add(String(uid));
+  });
+  return ids;
+}
+
 function virouPedido(momentos = [], quando) {
   if (!quando) return false;
   const buscaEm = quando.getTime();
@@ -169,6 +201,9 @@ function virouPedido(momentos = [], quando) {
 function resumirBuscas({
   buscas = [], dia, pedidos = [], testAccountIds = new Set(), indiceDeUsuarios = null,
   marcaDaLoja = null,
+  // AUD-01 A11: itens de carrinho por cliente (uid ou id do documento em Users) e as contas de teste.
+  // Sem carrinhos (null), o "Achou e nao adicionou" fica nulo: nao foi apurado.
+  carrinhos = null, contasDeTeste = new Set(),
 }) {
   const pedidosPorCliente = momentosDePedidoPorCliente(pedidos, testAccountIds);
   const compras = comprasPorCliente(pedidos, testAccountIds);
@@ -183,6 +218,7 @@ function resumirBuscas({
   // As de antes e as sem produto disponivel ficam fora das duas contas.
   let comprou = 0;
   let semCompra = 0;
+  let naoAdicionou = 0;
   // Id do documento em Users de cada uid, calculado uma vez por uid.
   const documentos = new Map();
   const documentoDoCliente = (clienteId) => {
@@ -224,18 +260,29 @@ function resumirBuscas({
     const codigos = Array.isArray(busca?.produtosDisponiveis)
       ? busca.produtosDisponiveis.map(String).filter(Boolean)
       : [];
+    let comprouAgora = false;
     if (codigos.length) {
-      if (comprouDaBusca(comprasDaBusca(compras, clienteId, documentoDoCliente(clienteId)), quando, codigos)) comprou += 1;
+      comprouAgora = comprouDaBusca(comprasDaBusca(compras, clienteId, documentoDoCliente(clienteId)), quando, codigos);
+      if (comprouAgora) comprou += 1;
       else semCompra += 1;
     }
 
+    // AUD-01 A11: achou (produto disponivel), nao comprou em 2 horas e nada do resultado entrou no
+    // carrinho em 2 horas. Busca de conta de teste (uid ou documento) fica fora.
+    const docId = documentoDoCliente(clienteId);
+    const deTeste = contasDeTeste.has(clienteId) || (docId && contasDeTeste.has(docId));
+    const naoAdicionouAgora = Boolean(carrinhos && codigos.length && !comprouAgora && !deTeste
+      && !adicionouAoCarrinho(itensDaBusca(carrinhos, clienteId, docId), quando, codigos));
+    if (naoAdicionouAgora) naoAdicionou += 1;
+
     if (!clientes.has(clienteId)) {
       clientes.set(clienteId, {
-        clienteId, buscas: 0, convertidas: 0, termos: new Map(),
+        clienteId, buscas: 0, convertidas: 0, naoAdicionou: 0, termos: new Map(),
       });
     }
     const cliente = clientes.get(clienteId);
     cliente.buscas += 1;
+    if (naoAdicionouAgora) cliente.naoAdicionou += 1;
     if (convertida) cliente.convertidas += 1;
     if (!cliente.termos.has(termo)) {
       cliente.termos.set(termo, { termo, vezes: 0, primeira: quando, ultima: quando });
@@ -258,6 +305,7 @@ function resumirBuscas({
     semCliente,
     comprou,
     semCompra,
+    naoAdicionou: carrinhos ? naoAdicionou : null,
     termosDistintos: termos.size,
     clientes: clientes.size,
     termos: [...termos.values()].sort(maisVezes),
@@ -270,6 +318,7 @@ function resumirBuscas({
         clienteDocId: documentoDoCliente(cliente.clienteId),
         buscas: cliente.buscas,
         convertidas: cliente.convertidas,
+        naoAdicionou: carrinhos ? cliente.naoAdicionou : null,
         termos: [...cliente.termos.values()].sort(maisVezes),
       }))
       .sort((a, b) => b.buscas - a.buscas || a.clienteId.localeCompare(b.clienteId)),
@@ -332,6 +381,8 @@ async function escreverResumoDeBuscas({
     // com os codigos dos produtos.
     comprou: resumo.comprou,
     semCompra: resumo.semCompra,
+    // AUD-01 A11: "Achou e nao adicionou ao carrinho"; nulo no dia que nao leu o carrinho.
+    naoAdicionou: resumo.naoAdicionou,
     documento: true,
   };
   // A janela do topo e de data, nao de quantidade: dia mais velho que ela perde a linha.
@@ -472,6 +523,8 @@ async function resumirUmDia({
   indiceDeUsuarios = null,
   marcaDaLoja = null,
   buscas = null,
+  carregarCarrinhos = null,
+  contasDeTeste = new Set(),
 }) {
   const doDia = buscas || await carregarBuscasDoDia({ storeRef, dia });
 
@@ -491,8 +544,23 @@ async function resumirUmDia({
     if (testAccountIdsFor) testAccountIds = await testAccountIdsFor(pedidos);
   }
 
+  // AUD-01 A11: carrinho lido so dos clientes com busca de produto disponivel (o uid e o documento em
+  // Users), uma vez por dia resumido.
+  let carrinhos = null;
+  if (carregarCarrinhos) {
+    const ids = new Set();
+    doDia.forEach((busca) => {
+      const clienteId = String(busca?.clienteId || '');
+      if (!clienteId || !Array.isArray(busca?.produtosDisponiveis) || !busca.produtosDisponiveis.length) return;
+      ids.add(clienteId);
+      const docId = indiceDeUsuarios ? indiceDeUsuarios.documentoDe(clienteId, marcaDaLoja) : null;
+      if (docId) ids.add(String(docId));
+    });
+    carrinhos = ids.size ? await carregarCarrinhos({ clienteIds: [...ids] }) : new Map();
+  }
+
   const resumo = resumirBuscas({
-    buscas: doDia, dia, pedidos, testAccountIds, indiceDeUsuarios, marcaDaLoja,
+    buscas: doDia, dia, pedidos, testAccountIds, indiceDeUsuarios, marcaDaLoja, carrinhos, contasDeTeste,
   });
 
   // Catalogo lido uma vez por dia resumido, e so se houver termo sem resultado.
@@ -570,6 +638,9 @@ async function rodarResumoDeBuscas({
   marcaDaLoja = null,
   diasRefeitosPorPassada = DIAS_REFEITOS_POR_PASSADA,
   limpar = true,
+  // AUD-01 A11: injetados pelo index.js (o carrinho fica em Users/{cliente}/ShoppingCart).
+  carregarCarrinhos = null,
+  contasDeTeste = new Set(),
 }) {
   const dia = diaAnterior(agora);
   const umDia = await resumirUmDia({
@@ -581,6 +652,8 @@ async function rodarResumoDeBuscas({
     mirroredProducts,
     indiceDeUsuarios,
     marcaDaLoja,
+    carregarCarrinhos,
+    contasDeTeste,
   });
   const { resumo, pedidosLidos, catalogoLido, origemDosProdutos } = umDia;
 
@@ -624,6 +697,7 @@ async function rodarResumoDeBuscas({
     semCliente: resumo.semCliente,
     comprou: resumo.comprou,
     semCompra: resumo.semCompra,
+    naoAdicionou: resumo.naoAdicionou,
     termosDistintos: resumo.termosDistintos,
     clientes: resumo.clientes,
     catalogoLido,
@@ -639,6 +713,8 @@ async function rodarResumoDeBuscas({
 }
 
 module.exports = {
+  adicionouAoCarrinho,
+  contasDeTesteDosUsuarios,
   DIAS_COM_DOCUMENTO,
   DIAS_NO_TOPO,
   RESUMO_DOCUMENT,
