@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
 import { ipDoCliente } from '../ipDoCliente.js';
 import { MOTIVO_DESCONECTADO, MOTIVO_RECUSADO } from '../../application/sessoes/SessoesWeb.js';
+import { navegadorDoAgente, sistemaDoAgente } from '../../domain/sessoes/navegadorDoAgente.js';
 
 // Item 5.10 "Acessos conectados", lado da loja (Gerenciador Web). A loja vem da conta de quem chama
 // (accountForRequest), nunca do corpo.
@@ -17,10 +18,20 @@ const registrarSchema = z.object({
   versaoDoSistema: z.string().max(32).nullable().optional(),
   retrato: z.string().max(64).nullable().optional(),
   nome: z.string().max(200).nullable().optional(),
+  // Thay, 10/12: os navegadores apareciam como "Navegador · Sistema desconhecido"; o User-Agent do
+  // navegador vai tambem no corpo e entra quando o do cabecalho nao identifica nada.
+  userAgent: z.string().max(512).nullable().optional(),
 });
 const nomeSchema = z.object({ nome: z.string().max(200) });
 const aparelhoSchema = z.object({ sessaoId: z.string().min(1).max(64) });
 const permitirSchema = z.object({ uid: z.string().min(1).max(128), permitir: z.boolean() });
+
+// O do cabecalho, quando identifica navegador ou sistema; senao o que o navegador mandou no corpo.
+export function agenteDoNavegador(doCabecalho, doCorpo) {
+  const cabecalho = String(doCabecalho || '');
+  const conhecido = navegadorDoAgente(cabecalho) !== 'Navegador' || sistemaDoAgente(cabecalho) !== 'Sistema desconhecido';
+  return conhecido || !doCorpo ? cabecalho : String(doCorpo);
+}
 
 function sessaoDoCabecalho(request) {
   return String(request.headers['x-sessao'] || '').trim();
@@ -49,7 +60,7 @@ export function createSessoesWebRoutes({ sessoesWeb, accountForRequest, requireP
         lojaId: conta.establishmentId,
         uid: request.auth.uid,
         sessaoId: corpo.sessaoId ?? null,
-        userAgent: request.headers['user-agent'],
+        userAgent: agenteDoNavegador(request.headers['user-agent'], corpo.userAgent),
         versaoDoSistema: corpo.versaoDoSistema ?? null,
         retrato: corpo.retrato ?? null,
         ip: ipDoCliente(request),
