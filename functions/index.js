@@ -86,6 +86,11 @@ const { avisarComputadorRecusadoUmaVez } = require('./integradorRecusado');
 const { ORIGEM: ORIGEM_DA_PROMOCAO_VENCIDA, removerPromocoesVencidasDaLoja } = require('./promocaoVencida');
 const { ORIGEM: ORIGEM_DAS_SESSOES_WEB, limparSessoesSemUsoDaLoja } = require('./sessoesWeb');
 const { ORIGEM: ORIGEM_DA_LINHA, registrarLinhaDaLoja } = require('./linhaDoIntegrador');
+const {
+  ORIGEM: ORIGEM_DO_FORA_DO_ERP,
+  ehCargaCompletaDoLinear,
+  tirarDoAppOsForaDoErp,
+} = require('./foraDoErpSaiDoApp');
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -758,6 +763,34 @@ exports.avisarPedidoDeCupom = onDocumentCreated(
       });
     } finally {
       await esperarContagens();
+    }
+  },
+);
+
+// Cola 127, item 1: registro de carga completa do Linear gravado: tira do app o produto que ja
+// estava "fora do ERP" desde a carga completa anterior (2 cargas seguidas sem o codigo de barras).
+// Regras em foraDoErpSaiDoApp.js. Nao apaga nada e nao manda para a lixeira.
+exports.tirarDoAppForaDoErp = onDocumentCreated(
+  'estabelecimentos/{lojaId}/IntegrationLogs/{logId}',
+  async (event) => {
+    const carga = event.data?.data();
+    if (!ehCargaCompletaDoLinear(carga)) return;
+    try {
+      const resultado = await tirarDoAppOsForaDoErp({
+        db,
+        FieldValue: admin.firestore.FieldValue,
+        lojaId: event.params.lojaId,
+        carga,
+      });
+      console.log(`[${ORIGEM_DO_FORA_DO_ERP}] Carga completa conferida`, {
+        establishmentId: event.params.lojaId,
+        ...resultado,
+      });
+    } catch (error) {
+      console.error(`[${ORIGEM_DO_FORA_DO_ERP}] Falha ao conferir a carga completa`, {
+        establishmentId: event.params.lojaId,
+        error,
+      });
     }
   },
 );
