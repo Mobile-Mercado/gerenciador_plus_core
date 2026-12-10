@@ -59,6 +59,8 @@ import { registrarAcaoDoAdmin } from './infra/firebase/registroDoAdmin.js';
 import { FirestoreHistoricoDoProdutoRepository } from './infra/firebase/FirestoreHistoricoDoProdutoRepository.js';
 import { HistoricoDoProduto } from './application/produtos/HistoricoDoProduto.js';
 import { ProdutosForaDoApp } from './application/produtos/ProdutosForaDoApp.js';
+import { RupturaDosProdutos } from './application/produtos/RupturaDosProdutos.js';
+import { FirestoreRupturaDosProdutosRepository } from './infra/firebase/FirestoreRupturaDosProdutosRepository.js';
 import { FirestoreProdutosForaDoAppRepository } from './infra/firebase/FirestoreProdutosForaDoAppRepository.js';
 import { FirestoreIntegradorDaLojaRepository } from './infra/firebase/FirestoreIntegradorDaLojaRepository.js';
 import { IntegradorDaLoja } from './application/admin/IntegradorDaLoja.js';
@@ -228,6 +230,7 @@ const app = createApp({
   historicoDoProduto: new HistoricoDoProduto({ repositorio: new FirestoreHistoricoDoProdutoRepository({ firestore, auth: firebaseAuth }) }),
   // Cola 65, item 5.1: painel "Produtos fora do app" da tela Produtos do Gerenciador Web.
   produtosForaDoApp: new ProdutosForaDoApp({ repositorio: new FirestoreProdutosForaDoAppRepository({ firestore }) }),
+  rupturaDosProdutos: new RupturaDosProdutos({ repositorio: new FirestoreRupturaDosProdutosRepository({ firestore }) }),
   // Cola B57-03c, item 8: aba Alertas do Admin, com as conferencias dos itens 3, 6 e 14.
   alertasDoAdmin: new AlertasDoAdmin({ firestore, conferencias: conferenciasDoChecklist({ firestore }) }),
   instalacoesDosApps: new InstalacoesDosApps({

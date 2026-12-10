@@ -10,8 +10,20 @@ const grupoQuerySchema = z.object({ limite: z.coerce.number().int().min(1).max(1
 // Produtos da propria loja (cola 65, item 3.5). A loja vem da conta da requisicao
 // (accountForRequest): dono, funcionario com adminOf ou Admin da plataforma na loja escolhida
 // (X-Loja-Alvo). Leitura, sem chave de permissao, como as leituras do proxy de dados.
-export function createProdutosRoutes({ historicoDoProduto, produtosForaDoApp = null, accountForRequest }) {
+export function createProdutosRoutes({ historicoDoProduto, produtosForaDoApp = null, rupturaDosProdutos = null, accountForRequest }) {
   const router = Router();
+
+  // "Produtos em ruptura crítica" (Thay, 10/12/2026): estoque que dura menos de 7 dias pela venda das
+  // cargas do integrador. Resposta: { data: { loja, coberturaDias, semDados, dias, total, produtos } }.
+  if (rupturaDosProdutos) {
+    router.get(
+      '/ruptura',
+      asyncHandler(async (request, response) => {
+        const ator = await accountForRequest(request);
+        response.json({ data: await rupturaDosProdutos.lista({ ator }) });
+      }),
+    );
+  }
 
   // Painel "Produtos fora do app" (cola 65, item 5.1): o resumo numa rota so e o "Ver todos" de
   // cada grupo. Resposta: { data: { faixa, resumo, grupos, arquivosSeparados } } e

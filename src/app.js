@@ -94,6 +94,7 @@ export function createApp({
   alertasDoAdmin = null,
   historicoDoProduto = null,
   produtosForaDoApp = null,
+  rupturaDosProdutos = null,
   integradorDaLoja = null,
   sessoesWeb = null,
   sessoesWebPublicadoEm = null,
@@ -240,7 +241,7 @@ export function createApp({
       createFirebaseAuthMiddleware({ required: true }),
       sessaoWeb,
       lojaAlvoDoAdmin,
-      createProdutosRoutes({ historicoDoProduto, produtosForaDoApp, accountForRequest }),
+      createProdutosRoutes({ historicoDoProduto, produtosForaDoApp, rupturaDosProdutos, accountForRequest }),
     );
   }
   // Itens 5.13 e 4.21: aba "Retorno DAV" dos Logs e "Reenviar ao Linear" (loja, ou Admin na loja alvo).
