@@ -685,11 +685,12 @@ export function createAdminRoutes({
   // volta nula, para a tela mostrar o resto.
   router.get('/inicio', asyncHandler(async (_request, response) => {
     const parte = (promessa) => promessa.catch(() => null);
-    const [dia, pedidos, alertas, sugestoes] = await Promise.all([
+    const [dia, pedidos, alertas, sugestoes, cartoes] = await Promise.all([
       parte(dadosDoAdmin.inicio()),
       parte(pedidosDeLoja.listar('abertos')),
       alertasDoAdmin ? parte(alertasDoAdmin.quantidadeDeAbertos()) : Promise.resolve(null),
       parte(manageCatalogoPadrao.sugestoes({ estado: 'pendente' })),
+      parte(dadosDoAdmin.cartoesDaInicio()),
     ]);
     response.json({
       data: {
@@ -699,6 +700,8 @@ export function createAdminRoutes({
         pedidosDeLojaAbertos: Array.isArray(pedidos) ? pedidos.length : null,
         alertasAbertos: Number.isFinite(alertas) ? alertas : null,
         sugestoesPendentes: Array.isArray(sugestoes) ? sugestoes.length : null,
+        entregas: cartoes?.entregas ?? null,
+        buscasSemResultado: Number.isFinite(cartoes?.buscasSemResultado) ? cartoes.buscasSemResultado : null,
       },
     });
   }));

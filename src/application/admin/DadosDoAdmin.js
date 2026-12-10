@@ -28,6 +28,37 @@ export function inicioDoDiaEmBrasilia(agora = new Date()) {
   return new Date(Date.UTC(brasilia.getUTCFullYear(), brasilia.getUTCMonth(), brasilia.getUTCDate(), 3, 0, 0));
 }
 
+// Cartoes da Inicio (Thay, 09/12): a mesma regra da tela Entregas de cada loja (os 50 ultimos
+// entregues, sem teste e sem retirada, no prazo quando do aceite a entrega levou ate o tempo maximo
+// da loja) e a soma das buscas sem resultado do resumo de buscas (Stats/buscasResumo), 30 dias.
+const STATUS_ENTREGUES = ['delivered', 'completed'].flatMap((status) => [status, `PurchaseStatus.${status}`]);
+const GUARDA_DA_INICIO_MS = 5 * 60 * 1000;
+
+function momentoDoStatus(pedido, status) {
+  const lista = Array.isArray(pedido.statusList) ? pedido.statusList : [];
+  const achado = lista.find((item) => status.includes(limparStatus(item?.purchaseStatus || item?.status)));
+  return achado ? paraData(achado.createdAt) : null;
+}
+
+export function entregasDaLoja(pedidos = [], maximoEmMinutos = 0) {
+  const entregues = pedidos
+    .filter((pedido) => !pedidoDeTeste(pedido) && pedido.modoRecebimento !== 'retirada')
+    .map((pedido) => ({
+      aceito: momentoDoStatus(pedido, ['accepted']) || paraData(pedido.createdAt),
+      entregue: momentoDoStatus(pedido, ['delivered', 'completed']) || paraData(pedido.updatedAt),
+    }))
+    .filter((pedido) => pedido.aceito && pedido.entregue)
+    .sort((a, b) => b.entregue.getTime() - a.entregue.getTime())
+    .slice(0, 50);
+  const noPrazo = entregues.filter((pedido) => (pedido.entregue.getTime() - pedido.aceito.getTime()) / 60000 <= maximoEmMinutos).length;
+  return { entregues: entregues.length, noPrazo, percentual: entregues.length ? Math.round((noPrazo / entregues.length) * 100) : null };
+}
+
+export function diaEmBrasilia(data) {
+  const brasilia = new Date(data.getTime() - 3 * 60 * 60 * 1000);
+  return brasilia.toISOString().slice(0, 10);
+}
+
 // Pedidos de hoje de todas as lojas, sem os de teste; o vendido soma os que nao foram cancelados
 // nem negados.
 export function resumoDoDia(pedidos = []) {
@@ -87,6 +118,58 @@ export class DadosDoAdmin {
       ...resumoDoDia(pedidos.docs.map((documento) => documento.data() || {})),
       lojasNoAr: Number(lojas.data()?.count) || 0,
     };
+  }
+
+  async lojasNoAr() {
+    const snapshot = await this.firestore.collection('estabelecimentos').where('isActive', '==', true)
+      .select('name', 'fantasyName', 'nomeEstabelecimento', 'deliveryInfo').get();
+    return snapshot.docs.map((documento) => {
+      const x = documento.data() || {};
+      return {
+        id: documento.id,
+        ref: documento.ref,
+        nome: x.fantasyName || x.name || x.nomeEstabelecimento || documento.id,
+        maximoEmMinutos: Number(x.deliveryInfo?.maximumDeliveryTimeInMinutes) || 0,
+      };
+    });
+  }
+
+  // Entregas e buscas dos cartoes da Inicio, guardadas por 5 minutos (cada leitura passa por todas as lojas).
+  async cartoesDaInicio() {
+    const agora = Number(this.clock());
+    if (this.guardaDaInicio && agora - this.guardaDaInicio.em < GUARDA_DA_INICIO_MS) return this.guardaDaInicio.valor;
+    const lojas = await this.lojasNoAr();
+    const inicioDasBuscas = new Date(inicioDoDiaEmBrasilia(new Date(agora)).getTime() - 29 * 24 * 60 * 60 * 1000);
+    const desdeODia = diaEmBrasilia(new Date(inicioDasBuscas.getTime() + 3 * 60 * 60 * 1000));
+    const porLoja = await Promise.all(lojas.map(async (loja) => {
+      const [pedidos, resumo] = await Promise.all([
+        loja.maximoEmMinutos
+          ? this.firestore.collection('PurchaseRequests')
+            .where('companyReference', '==', loja.ref)
+            .where('currentPurchaseStatus', 'in', STATUS_ENTREGUES)
+            .orderBy('createdAt', 'desc')
+            .limit(100)
+            .get()
+            .catch(() => null)
+          : Promise.resolve(null),
+        loja.ref.collection('Stats').doc('buscasResumo').get().catch(() => null),
+      ]);
+      const entregas = pedidos ? entregasDaLoja(pedidos.docs.map((documento) => documento.data() || {}), loja.maximoEmMinutos) : null;
+      const dias = resumo?.exists && Array.isArray(resumo.data()?.dias) ? resumo.data().dias : [];
+      const semResultado = dias
+        .filter((linha) => linha && String(linha.dia || '') >= desdeODia)
+        .reduce((soma, linha) => soma + (Number(linha.semResultado) || 0), 0);
+      return { lojaId: loja.id, nome: loja.nome, entregas, semResultado };
+    }));
+    const comEntregas = porLoja.filter((loja) => loja.entregas && loja.entregas.entregues > 0)
+      .sort((a, b) => a.entregas.percentual - b.entregas.percentual || b.entregas.entregues - a.entregas.entregues);
+    const pior = comEntregas[0] || null;
+    const valor = {
+      entregas: pior ? { lojaId: pior.lojaId, nome: pior.nome, ...pior.entregas } : null,
+      buscasSemResultado: porLoja.reduce((soma, loja) => soma + loja.semResultado, 0),
+    };
+    this.guardaDaInicio = { em: agora, valor };
+    return valor;
   }
 
   async experiencia({ dias = 90, lojaId = '' } = {}) {
