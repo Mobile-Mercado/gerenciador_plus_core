@@ -213,6 +213,7 @@ function resumoDoPedido(pedido = {}, { gatewayEmProducao = false, loja = null } 
     // Em partes, para a tela decidir a quebra. Parte sem valor vem nula, nunca vazia.
     enderecoPartes: partesDoEndereco(endereco),
     coordenada: coordenadaDoEndereco(endereco),
+    buscaNoMapa: buscaNoMapaDoEndereco(endereco),
     complemento: textoOuVazio(endereco.complement),
     referencia: textoOuVazio(endereco.reference),
     itens: Array.isArray(pedido.productsCart) ? pedido.productsCart.length : 0,
@@ -356,6 +357,20 @@ function coordenadaDoEndereco(endereco = {}) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
   return { lat, lng };
+}
+
+// Thay, 10/12: o "Abrir no mapa" do entregador procura pelo texto do endereco, e o Google acha
+// o numero da casa. So sai com rua, numero e cidade; faltando um deles, null, e a pagina usa a
+// coordenada. Sem complemento nem referencia, que atrapalham a busca. "N 100" vira "100".
+function buscaNoMapaDoEndereco(endereco = {}) {
+  const texto = (valor) => (typeof valor === 'string' ? valor.trim() : '');
+  const rua = texto(endereco.street);
+  const numero = (texto(endereco.number).match(/\d+[A-Za-z]?/) || [''])[0];
+  const cidade = texto(endereco.city) || texto(endereco.cidade);
+  if (!rua || !numero || !cidade) return null;
+  const uf = texto(endereco.uf) || texto(endereco.state);
+  const cep = texto(endereco.zipCode) || texto(endereco.cep);
+  return [`${rua}, ${numero}`, texto(endereco.neighborhood), cidade, uf, cep, 'Brasil'].filter(Boolean).join(', ');
 }
 
 // Campo antigo do retorno, mantido para a pagina do entregador nao quebrar enquanto nao for
