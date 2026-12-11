@@ -105,6 +105,7 @@ export function createApp({
   conferirAgenda = null,
   bannerComIa = null,
   recursosDaLoja = null,
+  leadsDeProspeccao = null,
   pushDosClientes = null,
 }) {
   const app = express();
@@ -411,6 +412,7 @@ export function createApp({
       sessoesWeb,
       bancoDeFotos,
       recursosDaLoja,
+      leadsDeProspeccao,
     }),
   );
 
