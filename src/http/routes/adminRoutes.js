@@ -137,7 +137,7 @@ export function createAdminRoutes({
   manageImplantationPipelines, jornadaDeEntrada = null, entregaDaLoja = null, appDoClienteDaLoja = null,
   formasDePagamento = null, instalacoesDosApps = null, aberturasDoApp = null, conjuntosDeIcones = null, iconesComIa = null, aparenciaDaLoja = null,
   aparenciaDaHome = null, bannersNoAdmin = null, alertasDoAdmin = null, integradorDaLoja = null, sessoesWeb = null,
-  bancoDeFotos = null, recursosDaLoja = null,
+  bancoDeFotos = null, recursosDaLoja = null, leadsDeProspeccao = null,
 }) {
   const router = Router();
 
@@ -401,6 +401,40 @@ export function createAdminRoutes({
     const { periodo, uf } = jornadaDeEntradaSchema.parse(request.query);
     response.json({ data: await jornadaDeEntrada.ler({ periodo, uf: uf || null }) });
   }));
+
+  // ===== Prospeccao (Thay, 11/12): leads cadastrados a mao, separados da Jornada do app =====
+  if (leadsDeProspeccao) {
+    const novoLeadSchema = z.object({
+      nome: z.string().max(200),
+      celular: z.string().max(40),
+      empresa: z.string().max(200).optional(),
+      cnpj: z.string().max(40).optional(),
+      cidade: z.string().max(120).optional(),
+      uf: z.string().max(2).optional(),
+      origem: z.string().max(20),
+      observacao: z.string().max(1000).optional(),
+    }).strict();
+    const colunaDoLeadSchema = z.object({ coluna: z.enum(['contato', 'conversa', 'fechado']) }).strict();
+    const leadParamsSchema = z.object({ id: z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/) });
+
+    router.get('/prospeccao/leads', asyncHandler(async (_request, response) => {
+      response.json({ data: await leadsDeProspeccao.listar() });
+    }));
+
+    router.post('/prospeccao/leads', asyncHandler(async (request, response) => {
+      const entrada = novoLeadSchema.parse(request.body);
+      const lead = await leadsDeProspeccao.criar(entrada, atorDe(request));
+      response.locals.auditoria = { acao: 'criar_lead_de_prospeccao', leadId: lead.id, origem: lead.origem };
+      response.status(201).json({ data: lead });
+    }));
+
+    router.post('/prospeccao/leads/:id/coluna', asyncHandler(async (request, response) => {
+      const { id } = leadParamsSchema.parse(request.params);
+      const { coluna } = colunaDoLeadSchema.parse(request.body);
+      response.locals.auditoria = { acao: 'mover_lead_de_prospeccao', leadId: id, coluna };
+      response.json({ data: await leadsDeProspeccao.mudarColuna(id, coluna, atorDe(request)) });
+    }));
+  }
 
   // ===== Pedidos de loja (cadastro pelo app gerenciador) =====
   router.get('/pedidos-de-loja', asyncHandler(async (request, response) => {

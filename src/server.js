@@ -18,6 +18,7 @@ import { LimiteDeTentativas } from './application/cadastro/LimiteDeTentativas.js
 import { BannersDaLoja } from './application/loja/BannersDaLoja.js';
 import { BannerComIa } from './application/loja/BannerComIa.js';
 import { RecursosDaLoja } from './application/loja/RecursosDaLoja.js';
+import { LeadsDeProspeccao } from './application/admin/LeadsDeProspeccao.js';
 import { AppDoClienteDaLoja } from './application/loja/AppDoClienteDaLoja.js';
 import { AparenciaDaLoja } from './application/loja/AparenciaDaLoja.js';
 import { ConjuntosDeIcones } from './application/admin/ConjuntosDeIcones.js';
@@ -198,6 +199,7 @@ const app = createApp({
   // Banners com IA e recursos contratados (Thay, 03/12).
   bannerComIa: new BannerComIa({ apiKey: env.OPENAI_API_KEY, firestore, bucket: getStorageBucket(env.STORAGE_BUCKET) }),
   recursosDaLoja: new RecursosDaLoja({ firestore }),
+  leadsDeProspeccao: new LeadsDeProspeccao({ firestore }),
   pushDosClientes: new FirebasePushDosClientes(),
   bannersDaLoja: new BannersDaLoja({
     firestore,
