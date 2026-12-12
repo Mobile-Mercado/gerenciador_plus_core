@@ -676,6 +676,11 @@ export function createAdminRoutes({
   }));
 
   // ===== Implantacao no Admin (Ficha com seletor de loja) =====
+  // Implantacao (mockup B aprovado em 12/12/2026): todas as lojas em implantacao.
+  router.get('/implantacao', asyncHandler(async (_request, response) => {
+    response.json({ data: await manageImplantationPipelines.painelDoAdmin() });
+  }));
+
   router.get('/implantacao/:lojaId', asyncHandler(async (request, response) => {
     const loja = await lojaNoAdmin.resumo(request.params.lojaId);
     let pipeline = null;

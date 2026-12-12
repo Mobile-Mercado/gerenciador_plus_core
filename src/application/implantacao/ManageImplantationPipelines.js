@@ -157,6 +157,60 @@ export class ManageImplantationPipelines {
     return this.get(establishmentId);
   }
 
+  // Implantacao no Admin (mockup B aprovado em 12/12/2026): uma linha por loja em implantacao, com a etapa
+  // (1 a 10), com quem ela esta e desde quando. "Desde" so com data gravada: a etapa anterior concluida
+  // (lastRunAt), a aprovacao da loja (aprovadoEm) ou o envio do pedido (enviadoEm); sem data, null.
+  // Le os pedidos abertos, as lojas (so os campos usados) e os documentos da implantacao.
+  async painelDoAdmin() {
+    const [abertos, lojas, pipelines] = await Promise.all([
+      Promise.all(['em_analise', 'em_conversa'].map((status) => this.firestore.collection('pedidosDeLoja').where('status', '==', status).get())),
+      this.firestore.collection('estabelecimentos').select('name', 'fantasyName', 'nomeEstabelecimento', 'status', 'isActive', 'aprovadoEm').get(),
+      this.list({ maxItems: 100 }),
+    ]);
+    const porLoja = new Map(pipelines.map((pipeline) => [pipeline.establishmentId, pipeline]));
+    const linhas = [];
+    abertos.flatMap((consulta) => consulta.docs).forEach((documento) => {
+      const data = documento.data() || {};
+      linhas.push({
+        id: `pedido:${documento.id}`,
+        pedidoId: documento.id,
+        lojaId: null,
+        nome: data.name || data.razaoSocial || documento.id,
+        etapa: 1,
+        etapaNome: 'Pedido em análise',
+        comQuem: data.status === 'em_conversa' ? 'Equipe · em conversa' : 'Equipe',
+        desde: isoDe(data.enviadoEm || data.createdAt),
+      });
+    });
+    const tempos = [];
+    lojas.docs.forEach((documento) => {
+      const data = documento.data() || {};
+      const pipeline = porLoja.get(documento.id) || null;
+      const aprovadoEm = isoDe(data.aprovadoEm);
+      if (pipeline?.appNasLojas?.em) {
+        const fim = isoDe(pipeline.appNasLojas.em);
+        if (aprovadoEm && fim) tempos.push((new Date(fim) - new Date(aprovadoEm)) / 86400000);
+        return;
+      }
+      // Loja antiga (sem status) so entra com a ficha aberta e fora do app.
+      if (data.status !== 'aprovada' && !(pipeline && data.isActive === false && !data.status)) return;
+      const etapa = etapaDaLoja(pipeline, aprovadoEm);
+      linhas.push({
+        id: `loja:${documento.id}`,
+        pedidoId: null,
+        lojaId: documento.id,
+        nome: data.fantasyName || data.name || data.nomeEstabelecimento || documento.id,
+        ...etapa,
+      });
+    });
+    linhas.sort((a, b) => (a.desde && b.desde ? a.desde.localeCompare(b.desde) : (!a.desde) - (!b.desde)));
+    return {
+      lojas: linhas,
+      tempoMedioAteOAppDias: tempos.length ? Math.round(tempos.reduce((soma, valor) => soma + valor, 0) / tempos.length) : null,
+      lojasNoApp: tempos.length,
+    };
+  }
+
   pipelineRef(establishmentId) {
     return this.firestore
       .collection('estabelecimentos')
@@ -199,4 +253,39 @@ function timestampMs(value) {
   if (typeof value?._seconds === 'number') return value._seconds * 1000;
   if (typeof value?.seconds === 'number') return value.seconds * 1000;
   return Number(value) || 0;
+}
+
+const ETAPAS_DA_FICHA = Object.freeze([
+  ['01', 'Importação de produtos'],
+  ['02', 'Renomeação e descrição'],
+  ['03', 'Taggeamento'],
+  ['04', 'Categorização'],
+  ['05', 'Padronização de imagens'],
+  ['06', 'Validação final'],
+  ['07', 'Agente de vendas IA'],
+]);
+
+function isoDe(valor) {
+  const ms = timestampMs(valor) || (typeof valor === 'string' ? Date.parse(valor) : 0);
+  return ms ? new Date(ms).toISOString() : null;
+}
+
+// Etapa 3 a 10 de uma loja aprovada: a primeira das 7 da Ficha abaixo de 100%; todas feitas, "App nas lojas".
+export function etapaDaLoja(pipeline, aprovadoEm = null) {
+  const passos = pipeline?.steps || {};
+  const indice = ETAPAS_DA_FICHA.findIndex(([passo]) => !(Number(passos[passo]?.pct) >= 100));
+  if (indice === -1) {
+    return { etapa: 10, etapaNome: 'App nas lojas', comQuem: 'Equipe', desde: isoDe(passos['07']?.lastRunAt) };
+  }
+  const [passo, nome] = ETAPAS_DA_FICHA[indice];
+  const anterior = indice > 0 ? ETAPAS_DA_FICHA[indice - 1][0] : null;
+  const checks = pipeline?.manualChecks?.['06'] || {};
+  const soFaltaOCliente = passo === '06' && checks.clientApprovalRecorded && !checks.clientApprovalRecorded.approved
+    && Object.entries(checks).every(([id, check]) => id === 'clientApprovalRecorded' || check.approved);
+  return {
+    etapa: indice + 3,
+    etapaNome: nome,
+    comQuem: soFaltaOCliente ? 'Lojista' : 'Equipe',
+    desde: anterior ? isoDe(passos[anterior]?.lastRunAt) : aprovadoEm,
+  };
 }
