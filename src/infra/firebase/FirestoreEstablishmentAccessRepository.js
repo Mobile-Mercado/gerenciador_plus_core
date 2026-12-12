@@ -168,5 +168,13 @@ function sessionEstablishment(id, data = {}) {
     // Pedido de loja do cadastro novo. Loja antiga nao tem status e segue como hoje.
     status: data.status || null,
     motivoRecusa: data.status === 'recusada' ? data.motivoRecusa || null : null,
+    // Thay, 11/12: animacao de carregamento escolhida na Aparencia (Admin); o Gerenciador web toca
+    // enquanto a tela busca os dados pela primeira vez. Sem escolha, null e a tela fica como hoje.
+    animacaoDeCarregamento: animacaoDeCarregamento(data.aparenciaHome),
   };
+}
+
+function animacaoDeCarregamento(aparenciaHome) {
+  const url = aparenciaHome?.carregamento?.animacaoUrl;
+  return typeof url === 'string' && url.startsWith('https://') ? url : null;
 }
