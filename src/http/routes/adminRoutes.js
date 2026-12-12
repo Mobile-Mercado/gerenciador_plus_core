@@ -153,6 +153,9 @@ export function createAdminRoutes({
     router.get('/recursos', asyncHandler(async (_request, response) => {
       response.json({ data: { precos: await recursosDaLoja.precos() } });
     }));
+    router.get('/recursos/uso', asyncHandler(async (_request, response) => {
+      response.json({ data: await recursosDaLoja.usoEmTodasAsLojas() });
+    }));
     router.put('/recursos/precos', asyncHandler(async (request, response) => {
       const { precos } = precosSchema.parse(request.body || {});
       const salvos = await recursosDaLoja.salvarPrecos(precos);

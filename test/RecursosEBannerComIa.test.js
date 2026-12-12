@@ -244,3 +244,18 @@ test('banner com IA: area do banner, faixas cinza no ajustar e no melhorar, e na
   // Sem leitura, nao arrisca o recorte.
   assert.equal(temConteudoFora({}, area), true);
 });
+
+test('Solucoes e receitas: lojas com cada recurso ligado e a chave do Agendamento de cada loja', async () => {
+  const banco = new FirestoreEmMemoria({
+    'estabelecimentos/l1': { name: 'Loja B', scheduling: { contracted: true, enabled: true } },
+    'estabelecimentos/l2': { fantasyName: 'Loja A', recursos: { cupons: { situacao: 'contratado' } } },
+    'estabelecimentos/l3': { name: 'Loja C', recursos: { agendamento: { situacao: 'desligado' } }, scheduling: { contracted: false } },
+  });
+  const recursos = new RecursosDaLoja({ firestore: banco, agora: () => AGORA });
+  const uso = await recursos.usoEmTodasAsLojas();
+  assert.equal(uso.lojasLidas, 3);
+  assert.equal(uso.lojas.agendamento, 1);
+  assert.equal(uso.lojas.cupons, 1);
+  assert.equal(uso.lojas.listaDeCompras, 0);
+  assert.deepEqual(uso.agendamento.map((loja) => [loja.nome, loja.contratado, loja.ligadoPelaLoja]), [['Loja A', false, false], ['Loja B', true, true], ['Loja C', false, false]]);
+});
