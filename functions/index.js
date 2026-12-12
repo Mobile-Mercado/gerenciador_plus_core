@@ -63,6 +63,11 @@ const {
 const { atualizarResumoDeVendas } = require('./resumoVendas');
 const { atualizarGruposDoPedido } = require('./resumoDoMes');
 const { atualizarSemGiro } = require('./semGiro');
+const {
+  CAMPO_DA_OPCAO: CAMPO_DA_OPCAO_SEM_ATUALIZACAO,
+  ORIGEM: ORIGEM_SEM_ATUALIZACAO,
+  tirarSemAtualizacaoDaLoja,
+} = require('./semAtualizacaoDoErp');
 const { atualizarVisitasPorMes } = require('./visitasPorMes');
 const {
   atualizarTodasAsLojas,
@@ -1527,6 +1532,78 @@ exports.removerPromocaoVencidaNightly = onSchedule(
       return result;
     } catch (error) {
       console.error(`[${ORIGEM_DA_PROMOCAO_VENCIDA}] Falha na passada`, { error });
+      return null;
+    }
+  },
+);
+
+// Cola 143, item 2: "Deixar indisponivel o produto que ficar N dias sem receber atualizacoes do ERP"
+// (semAtualizacaoDoErp.js), so nas lojas com a opcao ligada. 04:45 de Sao Paulo: o arquivo completo
+// do Linear e gerado as 02:00 e lido pelo integrador ate umas 02:05 (ZG de 10 a 12/12); a loja com um
+// ciclo do integrador aberto, ou sem completo aceito nas ultimas 24 h, fica para a noite seguinte.
+exports.tirarSemAtualizacaoDoErpNightly = onSchedule(
+  {
+    schedule: '45 4 * * *',
+    timeZone: 'America/Sao_Paulo',
+    region: 'us-central1',
+    memory: '512MiB',
+    timeoutSeconds: 1800,
+    retryCount: 0,
+  },
+  async () => {
+    try {
+      const startedAt = Date.now();
+      const agora = new Date();
+      const lojas = await db.collection('estabelecimentos')
+        .where(`${CAMPO_DA_OPCAO_SEM_ATUALIZACAO}.ligado`, '==', true)
+        .select()
+        .get();
+      const report = [];
+      let tirados = 0;
+      for (const loja of lojas.docs) {
+        if (Date.now() - startedAt > IMAGE_CHECK_TIME_BUDGET_MS) {
+          report.push({ establishmentId: loja.id, status: 'adiada' });
+          continue;
+        }
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const resultado = await tirarSemAtualizacaoDaLoja({
+            db,
+            FieldValue: admin.firestore.FieldValue,
+            lojaId: loja.id,
+            agora,
+          });
+          tirados += resultado.tirados || 0;
+          report.push({
+            establishmentId: loja.id,
+            situacao: resultado.situacao,
+            encontrados: resultado.encontrados ?? null,
+            tirados: resultado.tirados || 0,
+            restantes: resultado.restantes ?? null,
+            aVenda: resultado.aVenda ?? null,
+            falhas: resultado.falhas || 0,
+          });
+          if (resultado.situacao !== 'desligada') {
+            // eslint-disable-next-line no-await-in-loop
+            await registrarNoite(loja.ref, ORIGEM_SEM_ATUALIZACAO, {
+              dados: {
+                situacao: resultado.situacao,
+                encontrados: resultado.encontrados ?? 0,
+                tirados: resultado.tirados || 0,
+                restantes: resultado.restantes ?? 0,
+              },
+            });
+          }
+        } catch (error) {
+          console.error(`[${ORIGEM_SEM_ATUALIZACAO}] Falha na loja`, { establishmentId: loja.id, error: error.message });
+          report.push({ establishmentId: loja.id, status: 'falhou' });
+        }
+      }
+      const result = { lojas: lojas.size, tirados, detalhes: report, segundos: Math.round((Date.now() - startedAt) / 1000) };
+      console.log(`[${ORIGEM_SEM_ATUALIZACAO}] Passada concluida`, result);
+      return result;
+    } catch (error) {
+      console.error(`[${ORIGEM_SEM_ATUALIZACAO}] Falha na passada`, { error: error.message });
       return null;
     }
   },
