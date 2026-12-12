@@ -303,11 +303,17 @@ export class PublicoDasNotificacoes {
 
 const digitos = (valor) => String(valor || '').replace(/\D/g, '');
 
+// Cola B57-196b: `notificacao` (o app 1.0.45 grava 2) vai junto para o envio escolher a mensagem. Token
+// repetido em dois documentos fica uma vez, com o maior valor.
 function unicos(tokens) {
   const vistos = new Map();
   tokens.forEach((t) => {
     const token = String(t.token || '').trim();
-    if (token && !vistos.has(token)) vistos.set(token, { token, clientId: String(t.clientID || '').trim() });
+    if (!token) return;
+    const versao = Number(t.notificacao) || 0;
+    const visto = vistos.get(token);
+    if (!visto) vistos.set(token, { token, clientId: String(t.clientID || '').trim(), notificacao: versao });
+    else if (versao > visto.notificacao) visto.notificacao = versao;
   });
   return [...vistos.values()];
 }

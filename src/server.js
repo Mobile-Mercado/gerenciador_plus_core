@@ -45,6 +45,7 @@ import { ManageWebNotifications } from './application/notifications/ManageWebNot
 import { env } from './config/env.js';
 import { FirebaseWebNotificationGateway } from './infra/firebase/FirebaseWebNotificationGateway.js';
 import { FirebasePushDosClientes } from './infra/firebase/FirebasePushDosClientes.js';
+import { MidiaDasNotificacoes } from './application/loja/MidiaDasNotificacoes.js';
 import { FirestoreDailyAiInsightRepository } from './infra/firebase/FirestoreDailyAiInsightRepository.js';
 import { FirestoreCouponRepository } from './infra/firebase/FirestoreCouponRepository.js';
 import { FirestoreEstablishmentAccessRepository } from './infra/firebase/FirestoreEstablishmentAccessRepository.js';
@@ -201,6 +202,8 @@ const app = createApp({
   recursosDaLoja: new RecursosDaLoja({ firestore }),
   leadsDeProspeccao: new LeadsDeProspeccao({ firestore }),
   pushDosClientes: new FirebasePushDosClientes(),
+  // Cola B57-196b: foto da notificação e som da loja, no mesmo bucket das imagens da loja.
+  midiaDasNotificacoes: new MidiaDasNotificacoes({ firestore, bucket: getStorageBucket(env.STORAGE_BUCKET) }),
   bannersDaLoja: new BannersDaLoja({
     firestore,
     bucket: getStorageBucket(env.STORAGE_BUCKET),

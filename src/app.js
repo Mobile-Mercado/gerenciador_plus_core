@@ -107,6 +107,7 @@ export function createApp({
   recursosDaLoja = null,
   leadsDeProspeccao = null,
   pushDosClientes = null,
+  midiaDasNotificacoes = null,
 }) {
   const app = express();
   // Barreira de escrita por chave de permissao, com cache por token.
@@ -377,6 +378,7 @@ export function createApp({
       createNotificacoesDaLojaRoutes({
         publicoDasNotificacoes,
         envioDasNotificacoes: pushDosClientes ? new EnvioDasNotificacoes({ firestore, publico: publicoDasNotificacoes, push: pushDosClientes }) : null,
+        midiaDasNotificacoes,
         recursosDaLoja, requirePermission, accountForRequest,
       }),
     );

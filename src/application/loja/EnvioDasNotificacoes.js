@@ -65,6 +65,91 @@ export function validarDestino({ destino, destinoId } = {}) {
   return { destino: tipo, destinoId: id };
 }
 
+// Formatos (cola B57-196b, mockup mockup-web-notificacao-formatos-aprovado.html): A Simples, B Com foto,
+// C Com botões, D Completa. Sem formato (tela de antes): A. Foto em B e D, só da pasta das fotos de
+// notificação da própria loja (MidiaDasNotificacoes). Botões em C e D: "ver" sempre; "adicionar"
+// ("Adicionar ao carrinho") só quando "Ao tocar, abre" é um produto (decisão 6).
+export const FORMATOS_DA_NOTIFICACAO = Object.freeze(['A', 'B', 'C', 'D']);
+export const BOTOES_DA_NOTIFICACAO = Object.freeze(['ver', 'adicionar']);
+const FORMATOS_COM_FOTO = new Set(['B', 'D']);
+const FORMATOS_COM_BOTOES = new Set(['C', 'D']);
+const HOST_DO_STORAGE = 'firebasestorage.googleapis.com';
+
+export function validarFormato({ formato, imagem, botoes } = {}, { destino = 'inicio' } = {}, lojaId = '') {
+  const tipo = formato === undefined || formato === null || formato === '' ? 'A' : String(formato).trim().toUpperCase();
+  if (!FORMATOS_DA_NOTIFICACAO.includes(tipo)) throw recusa('Escolha o formato.', 'notificacao_formato');
+  let foto = '';
+  if (FORMATOS_COM_FOTO.has(tipo)) {
+    foto = String(imagem || '').trim();
+    if (!foto) throw recusa('Escolha a foto.', 'notificacao_sem_foto');
+    let endereco = null;
+    try { endereco = new URL(foto); } catch (_) { endereco = null; }
+    let caminho = '';
+    try { caminho = endereco ? decodeURIComponent(endereco.pathname.split('/o/')[1] || '') : ''; } catch (_) { caminho = ''; }
+    if (!endereco || endereco.protocol !== 'https:' || endereco.hostname !== HOST_DO_STORAGE || foto.length > 1000
+      || !lojaId || !caminho.startsWith(`appMobile/companyImages/${lojaId}/notificacoes/`) || caminho.includes('..')) {
+      throw recusa('Envie a foto de novo.', 'notificacao_foto_invalida');
+    }
+  }
+  let lista = [];
+  if (FORMATOS_COM_BOTOES.has(tipo)) {
+    const pedidos = Array.isArray(botoes) ? botoes.map((b) => String(b || '').trim()) : ['ver'];
+    if (pedidos.some((b) => !BOTOES_DA_NOTIFICACAO.includes(b))) throw recusa('Botão inválido.', 'notificacao_botao');
+    if (pedidos.includes('adicionar') && destino !== 'produto') {
+      throw recusa('"Adicionar ao carrinho" aparece quando "Ao tocar, abre" é um produto.', 'notificacao_botao_sem_produto');
+    }
+    lista = BOTOES_DA_NOTIFICACAO.filter((b) => b === 'ver' || pedidos.includes(b));
+  }
+  return { formato: tipo, imagem: foto, botoes: lista };
+}
+
+// Aparelho que conhece o formato novo (cola B57-196b, decisão 5): o app 1.0.45 grava
+// `notificacao: 2` no seu documento de FcmTokens. Os outros recebem o envio de hoje.
+export const VERSAO_DA_NOTIFICACAO_NOVA = 2;
+export function conheceFormatoNovo(token) {
+  return Number(token?.notificacao) >= VERSAO_DA_NOTIFICACAO_NOVA;
+}
+
+// Cada aparelho em um envio só (decisão 8): o token é a chave; se algum registro do mesmo token
+// conhece o formato novo, ele vai só no envio novo.
+export function separarTokens(tokens) {
+  const porToken = new Map();
+  (tokens || []).forEach((t) => {
+    const token = String(t?.token || '').trim();
+    if (!token) return;
+    porToken.set(token, Boolean(porToken.get(token)) || conheceFormatoNovo(t));
+  });
+  const antigos = [];
+  const novos = [];
+  porToken.forEach((novo, token) => (novo ? novos : antigos).push(token));
+  return { antigos, novos };
+}
+
+// Mensagem do formato novo (contrato com o app 1.0.45: rodada-paralela/b57-196/contrato-app-core-notificacao.md).
+// Android: só dados, prioridade alta; o app monta o aviso no canal de promoção dele (importância alta,
+// separado dos canais de pedido), com a foto e os botões. iPhone: aps.alert com título e texto,
+// category com os botões, sound com o som da loja (só com som salvo) e mutable-content com a foto.
+export function mensagemNova(tokens, {
+  envioId, tipo, titulo, texto, lojaId, destino = 'inicio', destinoId = '', formato = 'A', imagem = '', botoes = [],
+}, som = null) {
+  const nomeDoSom = som && som.nome ? String(som.nome) : '';
+  const data = {
+    kind: 'promocao', tipo, envioId, lojaId, destino, destinoId,
+    formato, titulo, texto, imagem: imagem || '', botoes: botoes.join(','),
+    som: nomeDoSom, somUrl: nomeDoSom ? String(som.android || '') : '',
+  };
+  const aps = { alert: { title: titulo, body: texto } };
+  if (botoes.length) aps.category = botoes.includes('adicionar') ? 'promo_ver_adicionar' : 'promo_ver';
+  if (nomeDoSom) aps.sound = `${nomeDoSom}.caf`;
+  if (imagem) aps['mutable-content'] = 1;
+  return {
+    tokens,
+    data,
+    android: { priority: 'high', data },
+    apns: { payload: { aps }, ...(imagem ? { fcmOptions: { imageUrl: imagem } } : {}) },
+  };
+}
+
 // Mensagem do FCM, no formato das notificações sem som do app do cliente (push-message.ts, versão 55).
 export function mensagemDoFcm(tokens, { envioId, tipo, titulo, texto, lojaId, destino = 'inicio', destinoId = '' }) {
   const data = { kind: 'promocao', tipo, envioId, lojaId, destino, destinoId };
@@ -95,9 +180,11 @@ export class EnvioDasNotificacoes {
     return this.firestore.collection('estabelecimentos').doc(lojaId);
   }
 
-  // Entrada: { envioId, tipo, titulo, texto, destino?, destinoId?, publico: { tipo, filtros?, clientes? } }.
+  // Entrada: { envioId, tipo, titulo, texto, destino?, destinoId?, formato?, imagem?, botoes?,
+  // publico: { tipo, filtros?, clientes? } }. Sem formato, é o envio de antes (A).
   async enviar(lojaId, entrada, { conta = null, computador = null } = {}) {
-    const notificacao = { ...validarNotificacao(entrada), ...validarDestino(entrada) };
+    const destino = validarDestino(entrada);
+    const notificacao = { ...validarNotificacao(entrada), ...destino, ...validarFormato(entrada, destino, lojaId) };
     await this.conferirItemDoDestino(lojaId, notificacao);
     const pedidoDoPublico = entrada?.publico || {};
     const { tokens, clientes, aparelhos } = await this.publico.publico(lojaId, pedidoDoPublico);
@@ -112,6 +199,7 @@ export class EnvioDasNotificacoes {
         tipo: notificacao.tipo, titulo: notificacao.titulo, texto: notificacao.texto, publico: resumoDoPublico,
         destino: { tipo: notificacao.destino, id: notificacao.destinoId },
         clientes, aparelhos, situacao: 'enviando', criadoEm: this.serverTimestamp(), ...(autor ? { autor } : {}),
+        ...(notificacao.formato !== 'A' ? { formato: notificacao.formato, imagem: notificacao.imagem, botoes: notificacao.botoes } : {}),
       });
     } catch (erro) {
       if (erro?.code === 6 || /ALREADY_EXISTS/.test(String(erro?.message))) throw recusa('Esta notificação já foi enviada.', 'notificacao_repetida', 409);
@@ -121,17 +209,24 @@ export class EnvioDasNotificacoes {
     let entregues = 0;
     const mortos = [];
     let outrasFalhas = 0;
-    const lista = tokens.map((t) => t.token);
-    try {
+    // Cola B57-196b, decisões 5 e 8: o app antigo recebe a mensagem de hoje (mensagemDoFcm, sem
+    // mudança); o app que conhece o formato novo recebe só a mensagem nova. Cada token num envio só.
+    const { antigos, novos } = separarTokens(tokens);
+    const som = novos.length ? await this.somDaLoja(lojaId) : null;
+    const mandar = async (lista, montar) => {
       for (let i = 0; i < lista.length; i += LOTE_DO_FCM) {
         const lote = lista.slice(i, i + LOTE_DO_FCM);
-        const resposta = await this.push.enviar(mensagemDoFcm(lote, { ...notificacao, lojaId }));
+        const resposta = await this.push.enviar(montar(lote));
         entregues += resposta.successCount;
         resposta.failures.forEach((falha) => {
           if (CODIGOS_DE_TOKEN_MORTO.includes(falha.code)) mortos.push(falha.token);
           else outrasFalhas += 1;
         });
       }
+    };
+    try {
+      await mandar(antigos, (lote) => mensagemDoFcm(lote, { ...notificacao, lojaId }));
+      await mandar(novos, (lote) => mensagemNova(lote, { ...notificacao, lojaId }, som));
     } catch (erro) {
       // Falha do FCM no meio: o histórico mostra o que saiu até ali.
       await referencia.set({ entregues, situacao: 'falhou' }, { merge: true });
@@ -168,6 +263,13 @@ export class EnvioDasNotificacoes {
         situacao: d.situacao || 'enviando', criadoEm: data(d.criadoEm),
       };
     });
+  }
+
+  // Som da loja (MidiaDasNotificacoes): somDaNotificacao do documento da loja, ou null sem som salvo.
+  async somDaLoja(lojaId) {
+    const documento = await this.loja(lojaId).get();
+    const som = documento.exists ? documento.data()?.somDaNotificacao : null;
+    return som && som.nome ? som : null;
   }
 
   // Produto e categoria do destino têm de ser da própria loja.
