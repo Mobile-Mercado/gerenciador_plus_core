@@ -113,6 +113,32 @@ test('B57-196b: mensagem nova no Android só com dados e prioridade alta; no iPh
   assert.equal(mensagemNova(['t'], { ...validarNotificacao(base), lojaId: LOJA, formato: 'C', imagem: '', botoes: ['ver'] }).apns.payload.aps.category, 'promo_ver');
 });
 
+test('B57-196c, item 2: no Android, Simples e Com foto vão com bloco de notificação no canal de promoção; Com botões e Completa, só dados', () => {
+  const comum = { ...validarNotificacao(base), lojaId: LOJA, destino: 'produto', destinoId: 'p1' };
+  // A, sem som salvo: canal de promoção sem som, prioridade alta, sem foto.
+  const a = mensagemNova(['t'], { ...comum, formato: 'A', imagem: '', botoes: [] }, null);
+  assert.deepEqual(a.android.notification, {
+    tag: 'envio-0001', title: 'Oferta de hoje', body: 'Arroz com desconto só hoje.', color: '#0B0CF2',
+    channelId: 'promocoes_sem_som', priority: 'high', visibility: 'public',
+  });
+  assert.equal(a.android.priority, 'high');
+  // B, com som salvo: canal do som da loja e a foto.
+  const b = mensagemNova(['t'], { ...comum, formato: 'B', imagem: FOTO, botoes: [] }, SOM);
+  assert.equal(b.android.notification.channelId, `promocoes_som_${SOM.nome}`);
+  assert.equal(b.android.notification.imageUrl, FOTO);
+  assert.equal(b.android.notification.sound, undefined); // o som vem do canal
+  assert.equal(b.data.formato, 'B');
+  // Nenhum canal de pedido, nunca.
+  for (const m of [a, b]) assert.equal(/pedidos_/.test(JSON.stringify(m)), false);
+  // C e D: só dados.
+  for (const [formato, imagem] of [['C', ''], ['D', FOTO]]) {
+    const m = mensagemNova(['t'], { ...comum, formato, imagem, botoes: ['ver', 'adicionar'] }, SOM);
+    assert.equal(m.android.notification, undefined, formato);
+    assert.equal(m.notification, undefined, formato);
+    assert.equal(m.android.priority, 'high', formato);
+  }
+});
+
 test('B57-196b: regras do formato, da foto e dos botões', () => {
   assert.deepEqual(validarFormato({}, { destino: 'inicio' }, LOJA), { formato: 'A', imagem: '', botoes: [] });
   assert.throws(() => validarFormato({ formato: 'E' }, {}, LOJA), { code: 'notificacao_formato' });

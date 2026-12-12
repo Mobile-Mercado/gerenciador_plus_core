@@ -125,10 +125,20 @@ export function separarTokens(tokens) {
   return { antigos, novos };
 }
 
+// Canal de promoção do app 1.0.45 (contrato), separado dos canais de pedido: um por som da loja (o
+// `nome` muda a cada som enviado) ou o sem som. O app cria o canal na abertura.
+export function canalDePromocao(som = null) {
+  return som && som.nome ? `promocoes_som_${som.nome}` : 'promocoes_sem_som';
+}
+
 // Mensagem do formato novo (contrato com o app 1.0.45: rodada-paralela/b57-196/contrato-app-core-notificacao.md).
-// Android: só dados, prioridade alta; o app monta o aviso no canal de promoção dele (importância alta,
-// separado dos canais de pedido), com a foto e os botões. iPhone: aps.alert com título e texto,
-// category com os botões, sound com o som da loja (só com som salvo) e mutable-content com a foto.
+// Android (cola B57-196c, item 2):
+// - Simples e Com foto (sem botões): bloco de notificação, como hoje, no canal de promoção, com a foto
+//   quando houver e prioridade alta; o som vem do canal. Assim o aviso aparece mesmo quando o app não
+//   roda (economia de bateria), como a promoção de hoje.
+// - Com botões e Completa: só dados, prioridade alta; o app monta o aviso com os botões.
+// iPhone: aps.alert com título e texto, category com os botões, sound com o som da loja (só com som
+// salvo) e mutable-content com a foto.
 export function mensagemNova(tokens, {
   envioId, tipo, titulo, texto, lojaId, destino = 'inicio', destinoId = '', formato = 'A', imagem = '', botoes = [],
 }, som = null) {
@@ -142,10 +152,17 @@ export function mensagemNova(tokens, {
   if (botoes.length) aps.category = botoes.includes('adicionar') ? 'promo_ver_adicionar' : 'promo_ver';
   if (nomeDoSom) aps.sound = `${nomeDoSom}.caf`;
   if (imagem) aps['mutable-content'] = 1;
+  const android = { priority: 'high', data };
+  if (!botoes.length) {
+    android.notification = {
+      tag: envioId, title: titulo, body: texto, color: COR, channelId: canalDePromocao(som), priority: 'high', visibility: 'public',
+      ...(imagem ? { imageUrl: imagem } : {}),
+    };
+  }
   return {
     tokens,
     data,
-    android: { priority: 'high', data },
+    android,
     apns: { payload: { aps }, ...(imagem ? { fcmOptions: { imageUrl: imagem } } : {}) },
   };
 }
