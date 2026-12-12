@@ -309,7 +309,8 @@ export class FirestoreEmMemoria {
   }
 
   async getAll(...refs) {
-    return Promise.all(refs.map((ref) => ref.get()));
+    // O ultimo argumento pode ser as opcoes do Firestore ({ fieldMask }): fica de fora.
+    return Promise.all(refs.filter((ref) => typeof ref?.get === 'function').map((ref) => ref.get()));
   }
 
   // Transacao: le na hora e grava tudo junto no fim (falha no meio nao grava nada). Uma de cada vez,

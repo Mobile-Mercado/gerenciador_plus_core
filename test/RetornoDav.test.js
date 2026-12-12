@@ -325,3 +325,17 @@ test('o BFF de dados nunca le nem grava ReturnSales (o reenvio passa pela rota d
     actor, mutation: { operation: 'update', target: { kind: 'document', path: `${RS}/v432` }, data: { aguardaGravacao: true } },
   }), negado);
 });
+
+test('Thay 12/12: cada linha traz o nome do cliente do pedido (purchaseReference)', async () => {
+  const dados = vendasDeExemplo();
+  dados['PurchaseRequests/p441'] = { clientName: 'Ana Cliente', total: 10 };
+  dados['PurchaseRequests/p440'] = { clientName: '  Bruno  ' };
+  const { banco, retornoDav } = montar(dados);
+  banco.docs.get(`${RS}/v441`).purchaseReference = banco.doc('PurchaseRequests/p441');
+  banco.docs.get(`${RS}/v440`).purchaseReference = 'p440';
+  const linhas = await retornoDav.listar({ lojaId: 'loja-1' });
+  const porPedido = Object.fromEntries(linhas.map((l) => [l.pedido, l.cliente]));
+  assert.equal(porPedido['000441'], 'Ana Cliente');
+  assert.equal(porPedido['000440'], 'Bruno');
+  assert.equal(porPedido['000439'], null);
+});

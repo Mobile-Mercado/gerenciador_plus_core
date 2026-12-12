@@ -34,6 +34,27 @@ export class FirestoreRetornoDavRepository {
     });
   }
 
+  // Nome do cliente de cada pedido (Thay, 12/12/2026: a aba mostra o cliente, como em Pedidos). Le so
+  // clientName do pedido (PurchaseRequests) apontado por purchaseReference; um documento por pedido listado.
+  async nomesDosClientes(referencias) {
+    const refs = new Map();
+    (referencias || []).forEach((referencia) => {
+      const caminho = typeof referencia === 'string' ? referencia : (typeof referencia?.path === 'string' ? referencia.path : '');
+      if (!caminho) return;
+      const completo = caminho.includes('/') ? caminho : `PurchaseRequests/${caminho}`;
+      if (completo.split('/').length % 2 !== 0) return;
+      refs.set(completo, this.firestore.doc(completo));
+    });
+    if (!refs.size) return new Map();
+    const lidos = await this.firestore.getAll(...refs.values(), { fieldMask: ['clientName'] });
+    const nomes = new Map();
+    [...refs.keys()].forEach((caminho, indice) => {
+      const nome = lidos[indice]?.exists ? String(lidos[indice].data()?.clientName || '').trim() : '';
+      if (nome) nomes.set(caminho, nome);
+    });
+    return nomes;
+  }
+
   // 4.21: marca para a proxima busca do integrador (4.20: aguardaGravacao sai em qualquer numero),
   // em transacao. `conferir(dados)` devolve o erro quando o pedido nao pode ser reenviado (ja pedido,
   // ja gravado ou entregue). Registra no Log da equipe com quem e quando.

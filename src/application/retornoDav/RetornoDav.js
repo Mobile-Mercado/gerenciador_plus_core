@@ -53,9 +53,18 @@ export class RetornoDav {
     const vendas = vendasComNumero(await this.repositorio.listarVendas({ lojaId }));
     const pulados = puladosPelaRegraDoNumero(vendas);
     const desde = dias ? agora.getTime() - dias * DIA_MS : null;
-    return vendas
-      .filter((venda) => desde === null || (venda.prontoEm && venda.prontoEm.getTime() >= desde))
-      .map((venda) => this.linha(venda, { pulados, agora }))
+    const listadas = vendas.filter((venda) => desde === null || (venda.prontoEm && venda.prontoEm.getTime() >= desde));
+    // Thay, 12/12/2026: o nome do cliente de cada pedido. Sem ler, a aba continua sem o nome.
+    const caminhoDe = (referencia) => {
+      const caminho = typeof referencia === 'string' ? referencia : (typeof referencia?.path === 'string' ? referencia.path : '');
+      return caminho && !caminho.includes('/') ? `PurchaseRequests/${caminho}` : caminho;
+    };
+    let nomes = new Map();
+    if (typeof this.repositorio.nomesDosClientes === 'function') {
+      nomes = await this.repositorio.nomesDosClientes(listadas.map((venda) => venda.dados?.purchaseReference)).catch(() => new Map());
+    }
+    return listadas
+      .map((venda) => ({ ...this.linha(venda, { pulados, agora }), cliente: nomes.get(caminhoDe(venda.dados?.purchaseReference)) || null }))
       .sort((a, b) => String(b.prontoEm).localeCompare(String(a.prontoEm)) || (b.numero ?? 0) - (a.numero ?? 0));
   }
 
