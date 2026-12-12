@@ -104,6 +104,34 @@ export class RecursosDaLoja {
     });
   }
 
+  // Solucoes e receitas (Admin, mockup aprovado em 12/12/2026): quantas lojas tem cada recurso ligado e,
+  // no Agendamento, a chave de cada loja. Le cada loja uma vez, mais as duas consultas de usaHoje (limit 1).
+  async usoEmTodasAsLojas() {
+    const snapshot = await this.firestore.collection('estabelecimentos').get();
+    const agora = this.agora();
+    const lojas = Object.fromEntries(RECURSOS.map((recurso) => [recurso.id, 0]));
+    const agendamento = [];
+    for (const documento of snapshot.docs) {
+      const data = documento.data() || {};
+      // eslint-disable-next-line no-await-in-loop
+      const usa = await this.usaHoje(documento.id, data);
+      RECURSOS.forEach((recurso) => {
+        const situacao = situacaoDoRecurso(recurso, data.recursos?.[recurso.id] || null, { usaHoje: usa[recurso.id] === true, agora });
+        if (situacao.ligado) lojas[recurso.id] += 1;
+        if (recurso.id === 'agendamento') {
+          agendamento.push({
+            lojaId: documento.id,
+            nome: data.fantasyName || data.name || data.nomeEstabelecimento || documento.id,
+            contratado: situacao.ligado,
+            ligadoPelaLoja: data.scheduling?.enabled === true,
+          });
+        }
+      });
+    }
+    agendamento.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    return { lojas, agendamento, lojasLidas: snapshot.docs.length };
+  }
+
   async ligado(lojaId, recursoId) {
     const lista = await this.listar(lojaId);
     return lista.find((item) => item.id === recursoId)?.ligado === true;
