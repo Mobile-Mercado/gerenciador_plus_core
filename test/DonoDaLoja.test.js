@@ -47,3 +47,16 @@ test('busca por userReference tambem so acha a loja que aponta para o Users', as
   const acesso = new FirestoreEstablishmentAccessRepository({ firestore });
   assert.equal((await acesso.findAccountByUid('uid-novo')).establishmentId, 'loja-3');
 });
+
+// Thay, 11/12: a sessao da loja leva a animacao de carregamento escolhida na Aparencia (so https).
+test('sessao da loja leva a animacao de carregamento da Aparencia', async () => {
+  const firestore = banco();
+  const loja = firestore.docs.get('estabelecimentos/loja-1');
+  firestore.docs.set('estabelecimentos/loja-1', { ...loja, aparenciaHome: { carregamento: { animacaoUrl: 'https://exemplo.com/a.json' } } });
+  const acesso = new FirestoreEstablishmentAccessRepository({ firestore });
+  assert.equal((await acesso.findAccountByUid('uid-dono')).establishmentDocument.animacaoDeCarregamento, 'https://exemplo.com/a.json');
+  firestore.docs.set('estabelecimentos/loja-1', { ...loja, aparenciaHome: { carregamento: { animacaoUrl: 'http://exemplo.com/a.json' } } });
+  assert.equal((await acesso.findAccountByUid('uid-dono')).establishmentDocument.animacaoDeCarregamento, null);
+  firestore.docs.set('estabelecimentos/loja-1', loja);
+  assert.equal((await acesso.findAccountByUid('uid-dono')).establishmentDocument.animacaoDeCarregamento, null);
+});
