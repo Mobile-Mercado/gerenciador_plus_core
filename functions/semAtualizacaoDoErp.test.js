@@ -96,7 +96,8 @@ function bancoFalso(inicial, { aoLerNaTransacao = null } = {}) {
     }),
     count: () => ({ get: async () => { const lidos = await consulta(caminho, filtros).get(); return { data: () => ({ count: lidos.docs.length }) }; } }),
   });
-  const colecao = (caminho) => ({ doc: (id) => ref(`${caminho}/${id}`), ...consulta(caminho, []) });
+  let novos = 0;
+  const colecao = (caminho) => ({ doc: (id) => { novos += 1; return ref(`${caminho}/${id || `novo-${novos}`}`); }, ...consulta(caminho, []) });
   const db = {
     collection: (nome) => colecao(nome),
     runTransaction: async (corpo) => {
@@ -107,12 +108,14 @@ function bancoFalso(inicial, { aoLerNaTransacao = null } = {}) {
           return snapshot(alvo.path);
         },
         update: (alvo, dados) => escritas.push(() => aplicar(docs.get(alvo.path), dados)),
+        create: (alvo, dados) => escritas.push(() => docs.set(alvo.path, { ...dados })),
       });
       escritas.forEach((escrever) => escrever());
       return resultado;
     },
   };
-  return { db, docs, loja: () => docs.get('estabelecimentos/zg'), produto: (id) => docs.get(`estabelecimentos/zg/Products/${id}`) };
+  const acoes = () => [...docs.entries()].filter(([chave]) => chave.startsWith('estabelecimentos/zg/AcoesEquipe/')).map(([, dados]) => dados);
+  return { db, docs, acoes, loja: () => docs.get('estabelecimentos/zg'), produto: (id) => docs.get(`estabelecimentos/zg/Products/${id}`) };
 }
 
 // O completo das 02:00 da noite seguinte.
@@ -347,4 +350,34 @@ test('index.js: tirarSemAtualizacaoDoErpNightly as 04:45 de Sao Paulo, so nas lo
   assert.match(bloco, /tirarSemAtualizacaoDaLoja\(/);
   const horarios = [...index.matchAll(/schedule: '([^']+)'/g)].map((m) => m[1]);
   assert.equal(horarios.filter((h) => h === '45 4 * * *').length, 1, 'nenhuma outra rotina as 04:45');
+});
+
+test('Cola 145 3a: cada produto tirado ganha a linha do historico, com o autor e o texto aprovados', async () => {
+  const banco = lojaCom({ produtos: catalogo(), opcaoDaLoja: opcao({ saemAoSalvar: 2 }) });
+  await tirarSemAtualizacaoDaLoja({ db: banco.db, FieldValue, lojaId: 'zg', agora: AGORA });
+  const acoes = banco.acoes();
+  assert.equal(acoes.length, 2, 'uma linha por produto tirado (m28 e m01), nenhuma para quem ficou');
+  const doM28 = acoes.find((acao) => acao.alvo.id === 'm28');
+  assert.deepEqual(doM28, {
+    em: { servidor: true },
+    quem: 'Rotina da madrugada',
+    tela: 'produtos',
+    acao: 'produto.editar',
+    alvo: { tipo: 'produto', id: 'm28', rotulo: 'Produto' },
+    antes: { isActive: true },
+    depois: { isActive: false },
+    motivo: 'Ficou indisponível: 12 dias sem receber atualizações do ERP (desde 28/11)',
+    origem: 'tirarSemAtualizacaoDoErpNightly',
+    origemDaAcao: { tipo: 'rotina', tela: 'tirarSemAtualizacaoDoErpNightly', caminho: [], rota: null },
+  });
+  assert.equal(acoes.find((acao) => acao.alvo.id === 'm01').motivo, 'Ficou indisponível: 9 dias sem receber atualizações do ERP (desde 01/12)');
+});
+
+test('Cola 145 3a: produto que nao sai (mudou entre a consulta e a gravacao) nao ganha linha', async () => {
+  const banco = lojaCom({ produtos: catalogo(), opcaoDaLoja: opcao({ saemAoSalvar: 10 }), noite: undefined });
+  banco.produto('m28').isActive = false;
+  banco.produto('m28').offReasons = ['fora_do_erp'];
+  const resultado = await tirarSemAtualizacaoDaLoja({ db: banco.db, FieldValue, lojaId: 'zg', agora: AGORA });
+  assert.equal(resultado.tirados, banco.acoes().length);
+  assert.ok(banco.acoes().every((acao) => acao.alvo.id !== 'm28'));
 });

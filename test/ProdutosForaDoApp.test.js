@@ -169,7 +169,7 @@ test('5.1: rotas GET /api/produtos/fora-do-app e /fora-do-app/:grupo; sem loja, 
   const rota = await subirRota();
   try {
     const resumo = await (await fetch(`${rota.base}/fora-do-app`)).json();
-    assert.equal(resumo.data.grupos.length, 10);
+    assert.equal(resumo.data.grupos.length, 11); // Cola 145: mais o grupo tiradosSemAtualizacaoDoErp
     const grupo = await (await fetch(`${rota.base}/fora-do-app/abaixoEstoqueSeguranca?limite=50`)).json();
     assert.deepEqual(grupo.data.produtos.map((p) => p.id), ['s1']); // "Ver todos" traz os produtos
     assert.equal((await fetch(`${rota.base}/fora-do-app/naoExiste`)).status, 400);
@@ -245,4 +245,40 @@ test('Cola 136: rota com ?paginar=1 e ?cursor=, e cursor invalido da 400', async
   } finally {
     await new Promise((resolve) => servidor.close(resolve));
   }
+});
+
+// Cola 145, item 2: grupo "Tirados por falta de atualização do ERP", com os produtos que a tarefa da
+// madrugada tirou (offReasons com fora_do_erp_prazo). Falha com o codigo de antes: o grupo nao existia.
+const tirados = [
+  produto('t1', {
+    name: 'TIRADO 1', isActive: false, quantityInStock: 5, offReasons: ['fora_do_erp', 'fora_do_erp_prazo'],
+    offReasonsSince: { fora_do_erp: dia('2026-11-01T05:00:00Z'), fora_do_erp_prazo: dia('2026-11-10T07:45:00Z') },
+  }),
+  produto('t2', { name: 'TIRADO 2', isActive: false, offReasons: ['fora_do_erp', 'fora_do_erp_prazo'], offReasonsSince: { fora_do_erp_prazo: dia('2026-11-11T07:45:00Z') } }),
+  produto('t3', { name: 'TIRADO NA LIXEIRA', isActive: false, isTrashed: true, offReasons: ['fora_do_erp', 'fora_do_erp_prazo'] }),
+  produto('t4', { name: 'SO A MARCA', isActive: true, offReasons: ['fora_do_erp'], offReasonsSince: { fora_do_erp: dia('2026-11-01T05:00:00Z') } }),
+  produto('t9', { name: 'TIRADO DA OUTRA', isActive: false, offReasons: ['fora_do_erp', 'fora_do_erp_prazo'] }, OUTRA),
+];
+
+test('Cola 145 2: grupo dos tirados por falta de atualizacao do ERP, em "Precisam de ação", com carrossel e cursor', async () => {
+  const caso = casoDeUso(banco(tirados));
+  const { grupos, resumo } = await caso.resumo({ ator });
+  const grupo = grupos.find((g) => g.chave === 'tiradosSemAtualizacaoDoErp');
+  assert.equal(grupo.secao, 'acao');
+  assert.equal(grupo.quantidade, 2, 't1 e t2; nem a lixeira, nem o so marcado a venda, nem a outra loja');
+  assert.deepEqual(grupo.produtos.map((p) => p.id).sort(), ['t1', 't2']);
+  const t1 = grupo.produtos.find((p) => p.id === 't1');
+  assert.deepEqual(t1.motivo, { estoque: 5, desde: '2026-11-10T07:45:00.000Z' }, 'desde = quando a tarefa tirou');
+  const semTirados = await casoDeUso().resumo({ ator });
+  assert.equal(resumo.precisamDeAcao, semTirados.resumo.precisamDeAcao + 2);
+  assert.equal(semTirados.grupos.find((g) => g.chave === 'tiradosSemAtualizacaoDoErp').quantidade, 0, 'loja sem tirados: grupo vazio');
+  const vistos = [];
+  let cursor = null;
+  do {
+    // eslint-disable-next-line no-await-in-loop
+    const pagina = await caso.doGrupo({ ator, chave: 'tiradosSemAtualizacaoDoErp', limite: 1, cursor, paginar: true });
+    vistos.push(...pagina.produtos.map((p) => p.id));
+    cursor = pagina.proximoCursor;
+  } while (cursor);
+  assert.deepEqual(vistos, ['t1', 't2']);
 });

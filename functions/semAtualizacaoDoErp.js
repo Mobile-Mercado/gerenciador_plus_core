@@ -189,6 +189,33 @@ function decidir({ opcao, noiteAnterior, candidatos, aVenda }) {
   return { situacao: SITUACOES.tirou, tirar: candidatos, restantes: 0, primeiraNoite };
 }
 
+// Cola 145, item 3a (texto aprovado): linha do historico do produto, no Log das acoes da equipe
+// (estabelecimentos/{loja}/AcoesEquipe), na mesma transacao da saida, como promocaoVencida.js. O
+// historico do produto (Core, HistoricoDoProduto.js) mostra quem como gravado (texto com espaco) e o
+// motivo embaixo da mudanca "No app: sim -> nao".
+const AUTOR_DO_HISTORICO = 'Rotina da madrugada';
+const formatadorDiaMes = new Intl.DateTimeFormat('pt-BR', { timeZone: TIME_ZONE, day: '2-digit', month: '2-digit' });
+
+function textoDoHistorico(produto, agoraMs) {
+  const desde = marcaDesde(produto);
+  return `Ficou indisponível: ${diasDesde(desde, agoraMs)} dias sem receber atualizações do ERP (desde ${formatadorDiaMes.format(new Date(desde))})`;
+}
+
+function registroDaSaida({ produtoId, produto, agoraMs, FieldValue }) {
+  return {
+    em: FieldValue.serverTimestamp(),
+    quem: AUTOR_DO_HISTORICO,
+    tela: 'produtos',
+    acao: 'produto.editar',
+    alvo: { tipo: 'produto', id: produtoId, rotulo: produto.name || produtoId },
+    antes: { isActive: true },
+    depois: { isActive: false },
+    motivo: textoDoHistorico(produto, agoraMs),
+    origem: ORIGEM,
+    origemDaAcao: { tipo: 'rotina', tela: ORIGEM, caminho: [], rota: null },
+  };
+}
+
 function atualizacaoDaSaida(FieldValue) {
   return {
     isActive: false,
@@ -260,6 +287,10 @@ async function tirarSemAtualizacaoDaLoja({ db, FieldValue, lojaId, agora = new D
         // O integrador ou o lojista mudou o produto entre a consulta e a gravacao: fica.
         if (!atual.exists || !saiPeloPrazo(atual.data(), opcao.dias, agoraMs)) return false;
         transacao.update(referencia, atualizacaoDaSaida(FieldValue));
+        transacao.create(
+          lojaRef.collection('AcoesEquipe').doc(),
+          registroDaSaida({ produtoId: produto.id, produto: atual.data(), agoraMs, FieldValue }),
+        );
         return true;
       });
       if (saiu) tirados += 1;
@@ -280,6 +311,7 @@ async function tirarSemAtualizacaoDaLoja({ db, FieldValue, lojaId, agora = new D
 }
 
 module.exports = {
+  AUTOR_DO_HISTORICO,
   CAMPO_DA_NOITE,
   CAMPO_DA_OPCAO,
   CARGA_EM_ANDAMENTO_MS,
@@ -302,6 +334,8 @@ module.exports = {
   erroDaOpcao,
   opcaoLigada,
   quemSai,
+  registroDaSaida,
   saiPeloPrazo,
+  textoDoHistorico,
   tirarSemAtualizacaoDaLoja,
 };

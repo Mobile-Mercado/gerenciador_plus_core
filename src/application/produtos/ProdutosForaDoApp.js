@@ -30,6 +30,8 @@ export const CODIGOS = Object.freeze({
   semPreco: 'sem_preco',
   lixeira: 'lixeira',
   foraDoErp: 'fora_do_erp',
+  // Cola 145, item 2: produto tirado pela tarefa da madrugada (functions/semAtualizacaoDoErp.js).
+  foraDoErpPrazo: 'fora_do_erp_prazo',
 });
 
 export const POR_GRUPO = 4; // produtos de cada carrossel no resumo
@@ -45,6 +47,9 @@ const NA_LOJA = ['isTrashed', '==', false];
 // estoque".
 export const GRUPOS = Object.freeze([
   { chave: 'desligadosNoLinear', secao: 'acao', codigo: CODIGOS.inativoNaWeb },
+  // Cola 145, item 2: "Tirados por falta de atualização do ERP", com o mesmo carrossel e o "Mostrar
+  // todos" pelo cursor dos outros grupos de motivo (indice offReasons + isTrashed que ja existe).
+  { chave: 'tiradosSemAtualizacaoDoErp', secao: 'acao', codigo: CODIGOS.foraDoErpPrazo },
   { chave: 'promocaoNaoAparece', secao: 'acao', promocao: 'foraDoApp' },
   { chave: 'promocaoAcimaDoPreco', secao: 'acao', promocao: 'acimaDoPreco' },
   { chave: 'semPreco', secao: 'acao', codigo: CODIGOS.semPreco },
