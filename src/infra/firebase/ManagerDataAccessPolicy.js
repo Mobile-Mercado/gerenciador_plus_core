@@ -3,6 +3,7 @@ import { AppError } from '../../domain/errors/AppError.js';
 import { assertPermission } from '../../http/middlewares/requirePermission.js';
 import { categoriaProtegida } from '../../domain/catalogo/categoriasProtegidas.js';
 import { logger } from '../logger/logger.js';
+import { CAMPO_DA_NOITE, CAMPO_DA_OPCAO, erroDaOpcao } from '../../domain/produtos/opcaoSemAtualizacaoDoErp.js';
 // Lista de clientes gravada pela rotina noturna. Mesmo arquivo que a rotina usa, para a
 // regra de quem e cliente nao existir em duas versoes.
 import clientesDaLoja from '../../../functions/clientesDaLoja.js';
@@ -332,6 +333,7 @@ export class ManagerDataAccessPolicy {
   async assertCatalogoDaLoja(actor, mutation, parts) {
     const colecao = parts[2];
     await this.assertCamposDoAdmin(actor, mutation, parts);
+    assertOpcaoSemAtualizacaoDoErp(mutation, parts);
     if (parts.length !== 4) return;
 
     if (colecao === 'ProductCategories' || colecao === 'ProductSubcategories') {
@@ -686,6 +688,23 @@ function pathParts(path) {
 
 // Caminhos de campo que a escrita mexe. No update, a chave (com ponto ou nao) troca o campo
 // inteiro; no set, mapas aninhados viram caminhos com ponto.
+// Cola 143, item 1e: a opcao "Sem atualizacao do ERP" da loja vai inteira (os quatro campos,
+// validados) e o resultado da tarefa da madrugada (semAtualizacaoDoErpNoite) nao vem da tela. Vale
+// tambem para o Admin da plataforma: a tarefa le esses campos e nao pode receber formato errado.
+function assertOpcaoSemAtualizacaoDoErp(mutation, parts) {
+  if (parts.length !== 2 || mutation.operation === 'delete') return;
+  const data = mutation.data && typeof mutation.data === 'object' ? mutation.data : {};
+  const chaves = Object.keys(data);
+  const toca = (campo) => chaves.some((chave) => chave === campo || chave.startsWith(`${campo}.`));
+  if (toca(CAMPO_DA_NOITE)) {
+    throw forbidden('Este campo é gravado só pela rotina da madrugada.', 'campo_so_da_rotina');
+  }
+  if (!toca(CAMPO_DA_OPCAO)) return;
+  if (chaves.some((chave) => chave.startsWith(`${CAMPO_DA_OPCAO}.`)) || erroDaOpcao(data[CAMPO_DA_OPCAO]) !== null) {
+    throw new AppError('Opção inválida.', { statusCode: 400, code: 'opcao_sem_atualizacao_invalida' });
+  }
+}
+
 function caminhosTocados(data, ehUpdate) {
   const caminhos = [];
   const visitar = (valor, prefixo) => {
